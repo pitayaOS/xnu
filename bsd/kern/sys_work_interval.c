@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <sys/param.h>
 #include <sys/kernel.h>
 #include <sys/kernel_types.h>
@@ -68,7 +69,17 @@ work_interval_ctl(__unused proc_t p, struct work_interval_ctl_args *uap,
 			return error;
 		}
 
-		if ((error = priv_check_cred(kauth_cred_get(), PRIV_WORK_INTERVAL, 0)) != 0) {
+		error = priv_check_cred(kauth_cred_get(), PRIV_WORK_INTERVAL, 0);
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		/*
+		 * Every app with a window draws with this work interval. Without AMFI no policy
+		 * grants it, and AppKit ends the app at its first scroll.
+		 */
+		if (error == EPERM && (create_params.wicp_create_flags & WORK_INTERVAL_TYPE_MASK) == WORK_INTERVAL_TYPE_CA_CLIENT) {
+			error = 0;
+		}
+#endif
+		if (error != 0) {
 			return error;
 		}
 

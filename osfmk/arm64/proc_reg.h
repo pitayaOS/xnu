@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026, with changes by blacktop; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -249,6 +250,12 @@
 #define MMU_I_CLINE 6
 
 /* D-Cache. */
+#define MMU_CLINE   6
+
+#elif defined (BCM2711) || defined (BCM2712)
+
+/* Cortex-A72 and Cortex-A76: 64-byte cache lines */
+#define MMU_I_CLINE 6
 #define MMU_CLINE   6
 
 #else
@@ -1799,7 +1806,7 @@
 
 #endif /* HAS_FEAT_XS */
 
-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
+#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(ARM64_BOARD_CONFIG_BCM2712)
 #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_WRITECOMB
 #else
 #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_POSTED_COMBINED_REORDERED
@@ -2537,9 +2544,7 @@ typedef enum {
 	ESR_EC_SVC_64              = 0x15,
 	ESR_EC_HVC_64              = 0x16,
 	ESR_EC_MSR_TRAP            = 0x18,
-#if __has_feature(ptrauth_calls)
 	ESR_EC_PAC_FAIL            = 0x1C,
-#endif /* __has_feature(ptrauth_calls) */
 #if HAS_ARM_FEAT_SME
 	ESR_EC_SME                 = 0x1D,
 #endif

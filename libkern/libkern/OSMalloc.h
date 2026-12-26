@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #ifndef LIBKERN_OSMALLOC_h
 #define LIBKERN_OSMALLOC_h
@@ -43,7 +44,7 @@
 
 __BEGIN_DECLS
 
-#if XNU_PLATFORM_MacOSX
+#if XNU_PLATFORM_MacOSX || IOKIT
 
 /*!
  * @header
@@ -282,7 +283,7 @@ extern void OSFree(
 	uint32_t    size,
 	OSMallocTag tag);
 
-#endif /* XNU_PLATFORM_MacOSX */
+#endif /* XNU_PLATFORM_MacOSX || IOKIT */
 
 __END_DECLS
 

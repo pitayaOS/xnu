@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1982, 1986, 1988, 1990, 1993, 1995
  *	The Regents of the University of California.  All rights reserved.
@@ -505,9 +506,9 @@ udp_input(struct mbuf *m, int iphlen)
 		 */
 		udp_in6.uin6_init_done = udp_ip6.uip6_init_done = 0;
 		LIST_FOREACH(inp, &udb, inp_list) {
-#if IPSEC
+#if IPSEC || NECP
 			int skipit;
-#endif /* IPSEC */
+#endif
 
 			if (inp->inp_socket == NULL) {
 				continue;

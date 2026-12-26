@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1989, 1993
  *	The Regents of the University of California.  All rights reserved.
@@ -5947,7 +5948,10 @@ static int
 linkat_internal(vfs_context_t ctx, int fd1, user_addr_t path, int fd2,
     user_addr_t link, int flag, enum uio_seg segflg)
 {
-	vnode_t vp, pvp, dvp, lvp;
+	vnode_t vp, dvp, lvp;
+#if CONFIG_FSE
+	vnode_t pvp;
+#endif
 	struct nameidata nd;
 	int follow;
 	int error;
@@ -13580,7 +13584,11 @@ unlock:
 		break;
 
 	case FSIOC_TEST_FSE_ACCESS_GRANTED:
+#if CONFIG_FSE
 		error = test_fse_access_granted(vp, (unsigned long)udata, ctx);
+#else
+		error = ENOTSUP;
+#endif /* CONFIG_FSE */
 		break;
 
 #if CONFIG_EXCLAVES

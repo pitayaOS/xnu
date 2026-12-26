@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifndef _VM_VM_MAP_XNU_H_
 #define _VM_VM_MAP_XNU_H_
@@ -717,6 +718,14 @@ struct _vm_map {
 	 * a map reference and access this value atomically.
 	 */
 	vm_map_async_fault_t async_fault;
+
+	/*
+	 * arm64e_compat.c: addresses of the stub regions ("rooms") for this process's own code, and
+	 * the words in use in each. Protected by its stubs_lock.
+	 */
+#define VM_MAP_A64E_ROOMS 4
+	uint64_t a64e_room[VM_MAP_A64E_ROOMS];
+	uint32_t a64e_used[VM_MAP_A64E_ROOMS];
 };
 
 #define VME_PREV(entry)                 ((entry)->vme_prev)

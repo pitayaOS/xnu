@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #include <skywalk/nexus/nexus_traffic_rule_inet.h>
 #include <skywalk/nexus/nexus_traffic_rule_eth.h>
@@ -251,7 +252,7 @@ void
 retain_traffic_rule(struct nxctl_traffic_rule *ntr)
 {
 #if (DEVELOPMENT || DEBUG)
-	os_ref_count_t count = os_ref_get_count(&ntr->ntr_refcnt);
+	os_ref_count_t count __unused = os_ref_get_count(&ntr->ntr_refcnt);
 	DTRACE_SKYWALK2(ntr__retain, struct nxctl_traffic_rule *, ntr,
 	    os_ref_count_t, count);
 #endif
@@ -263,7 +264,7 @@ void
 release_traffic_rule(struct nxctl_traffic_rule *ntr)
 {
 #if (DEVELOPMENT || DEBUG)
-	os_ref_count_t count = os_ref_get_count(&ntr->ntr_refcnt);
+	os_ref_count_t count __unused = os_ref_get_count(&ntr->ntr_refcnt);
 	DTRACE_SKYWALK2(ntr__release, struct nxctl_traffic_rule *, ntr,
 	    os_ref_count_t, count);
 #endif

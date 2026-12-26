@@ -25,13 +25,18 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <libkern/libkern.h>
 #include <libkern/crypto/register_crypto.h>
 #include <libkern/crypto/crypto_internal.h>
 #include <libkern/section_keywords.h>
 
+#if CONFIG_CRYPTO_BEARSSL /* defined and set in osfmk/prng/bearssl_prng.c */
+extern bool crypto_init;
+#else
 SECURITY_READ_ONLY_LATE(bool) crypto_init = false;
+#endif
 SECURITY_READ_ONLY_LATE(crypto_functions_t) g_crypto_funcs = NULL;
 
 int
@@ -42,7 +47,9 @@ register_crypto_functions(const crypto_functions_t funcs)
 	}
 
 	g_crypto_funcs = funcs;
+#if !CONFIG_CRYPTO_BEARSSL
 	crypto_init = true;
+#endif
 
 	return 0;
 }

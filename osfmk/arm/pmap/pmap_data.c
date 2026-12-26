@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <arm/cpu_data_internal.h>
 #include <kern/queue.h>
 #include <libkern/OSAtomic.h>
@@ -619,8 +620,15 @@ pmap_data_bootstrap(void)
 	 * To do this, start by calculating the number of leaf page tables that are
 	 * needed to cover all of kernel-managed physical memory.
 	 */
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	const vm_size_t managed_size = mem_size + gLowPhysSize;
+	/* the tables start at the low range and include the hole after it */
+	const vm_size_t managed_span = gLowPhysSize != 0 ? gPhysBase + mem_size - gLowPhysBase : mem_size;
+#else
+	const vm_size_t managed_size = mem_size, managed_span = mem_size;
+#endif
 	const uint32_t num_leaf_page_tables =
-	    (uint32_t)(mem_size / ((PAGE_SIZE / sizeof(pt_entry_t)) * ARM_PGBYTES));
+	    (uint32_t)(managed_size / ((PAGE_SIZE / sizeof(pt_entry_t)) * ARM_PGBYTES));
 
 	/**
 	 * There should be one PTD per page table (times 2 since we want twice the
@@ -635,7 +643,7 @@ pmap_data_bootstrap(void)
 	vm_size_t ptd_root_table_size = num_ptd_pages * PAGE_SIZE;
 
 	/* Number of VM pages that span all of kernel-managed memory. */
-	unsigned int npages = (unsigned int)atop(mem_size);
+	unsigned int npages = (unsigned int)atop(managed_span);
 
 	/* The pv_head_table and pp_attr_table both have one entry per VM page. */
 	const vm_size_t pp_attr_table_size = npages * sizeof(pp_attr_t);
@@ -1235,7 +1243,7 @@ pmap_enqueue_pages(vm_page_t list)
 
 	_vm_page_list_foreach_consume(mem, &list) {
 		const vm_object_offset_t offset =
-		    (vm_object_offset_t) ((ptoa(VM_PAGE_GET_PHYS_PAGE(mem))) - gPhysBase);
+		    (vm_object_offset_t) ((ptoa(VM_PAGE_GET_PHYS_PAGE(mem))) - vm_first_phys);
 
 		vm_page_insert_internal(mem, pmap_object, offset,
 		    VM_KERN_MEMORY_PTE, VMPI_NONE, &delayed_acct);
@@ -1553,7 +1561,7 @@ pmap_pages_free(pmap_paddr_t pa, __assert_only unsigned size)
 		 * Remove the page from the pmap's VM object and return it back to the
 		 * VM's global free list of pages.
 		 */
-		mem = vm_page_lookup(pmap_object, (pa - gPhysBase));
+		mem = vm_page_lookup(pmap_object, (pa - vm_first_phys));
 		assert(mem != VM_PAGE_NULL);
 		assert(VM_PAGE_WIRED(mem));
 		vm_page_lock_queues();
@@ -3481,7 +3489,11 @@ pmap_compute_io_rgns(void)
 		}
 
 		if (!(ranges[i].wimg & PMAP_IO_RANGE_NOT_IO) &&
-		    !(ranges[i].addr >= avail_end || rgn_end <= gPhysBase)) {
+		    (!(ranges[i].addr >= avail_end || rgn_end <= gPhysBase)
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		    || (ranges[i].addr < gLowPhysBase + gLowPhysSize && rgn_end > gLowPhysBase)
+#endif
+		    )) {
 			panic("%s: I/O %u addr 0x%llx length 0x%llx overlaps physical memory",
 			    __func__, i, ranges[i].addr, ranges[i].len);
 		}

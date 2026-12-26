@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * FILE_ID: vm_param.h
  */
@@ -73,6 +74,15 @@ extern int PAGE_SHIFT_CONST;
 #define PAGE_MASK               (PAGE_SIZE-1)
 
 #define VM_PAGE_SIZE            PAGE_SIZE
+
+/* default page size of a user map */
+#if defined(__arm64__)
+#if defined(ARM64_BOARD_CONFIG_BCM2711)
+#define ARM64_USER_PAGE_SHIFT   12
+#else
+#define ARM64_USER_PAGE_SHIFT   14
+#endif
+#endif
 
 #define machine_ptob(x)         ((x) << PAGE_SHIFT)
 
@@ -133,7 +143,7 @@ extern int PAGE_SHIFT_CONST;
 
 /* system-wide values */
 #define MACH_VM_MIN_ADDRESS_RAW 0x0ULL
-#if defined(XNU_PLATFORM_MacOSX) || defined(XNU_PLATFORM_DriverKit)
+#if defined(XNU_PLATFORM_MacOSX) || defined(XNU_PLATFORM_DriverKit) || defined(ARM64_BOARD_CONFIG_BCM2712)
 #define MACH_VM_MAX_ADDRESS_RAW 0x00007FFFFE000000ULL
 #else
 #define MACH_VM_MAX_ADDRESS_RAW 0x0000000FC0000000ULL
@@ -347,7 +357,19 @@ __END_DECLS
  */
 extern unsigned long            gVirtBase, gPhysBase, gPhysSize;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * Memory below the kernel that the bootloader reports as free ("/chosen/low-memory"); size 0 if
+ * there is none. The gap up to gPhysBase (firmware and bootloader memory, the framebuffer, the
+ * panic log) is neither managed nor mapped.
+ */
+extern unsigned long            gLowPhysBase, gLowPhysSize;
+
+#define isphysmem(a)            ((((vm_address_t)(a) - gPhysBase) < gPhysSize) || \
+	                         (((vm_address_t)(a) - gLowPhysBase) < gLowPhysSize))
+#else
 #define isphysmem(a)            (((vm_address_t)(a) - gPhysBase) < gPhysSize)
+#endif
 #define physmap_enclosed(a)     isphysmem(a)
 
 /*

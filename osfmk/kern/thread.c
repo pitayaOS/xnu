@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * @OSF_FREE_COPYRIGHT@
  */
@@ -4295,6 +4296,8 @@ dtrace_get_thread_inprobe(thread_t thread)
 	}
 }
 
+#endif /* CONFIG_DTRACE */
+
 vm_offset_t
 thread_get_kernel_stack(thread_t thread)
 {
@@ -4319,6 +4322,8 @@ thread_get_block_hint(thread_t thread)
 {
 	return (uint32_t)thread->block_hint;
 }
+
+#if CONFIG_DTRACE
 
 #if CONFIG_KCOV
 kcov_thread_data_t *

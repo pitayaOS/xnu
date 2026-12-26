@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -1695,10 +1696,10 @@ kalloc_type_init_sig_eq(
 }
 
 #ifndef __BUILDING_XNU_LIB_UNITTEST__
-#define KT_ZONES_FOR_SIZE_SIZE 32
+#define KT_ZONES_FOR_SIZE_SIZE 80 /* BCM2712: fewer types, more zones per size */
 #else /* __BUILDING_XNU_LIB_UNITTEST__ */
 /* different init sequence in unit-test requires a bigger buffer in the kalloc zones initialization */
-#define KT_ZONES_FOR_SIZE_SIZE 35
+#define KT_ZONES_FOR_SIZE_SIZE 80 /* BCM2712: fewer types, more zones per size */
 #endif /* __BUILDING_XNU_LIB_UNITTEST__ */
 
 __startup_func
@@ -2555,7 +2556,7 @@ kalloc_ext(
 	}
 }
 
-#if XNU_PLATFORM_MacOSX
+#if XNU_PLATFORM_MacOSX || IOKIT
 void *
 kalloc_external(vm_size_t size);
 void *
@@ -2564,7 +2565,7 @@ kalloc_external(vm_size_t size)
 	zalloc_flags_t flags = Z_VM_TAG_BT(Z_WAITOK, VM_KERN_MEMORY_KALLOC);
 	return kheap_alloc(KHEAP_DEFAULT, size, flags);
 }
-#endif /* XNU_PLATFORM_MacOSX */
+#endif /* XNU_PLATFORM_MacOSX || IOKIT */
 
 void *
 kalloc_data_external(vm_size_t size, zalloc_flags_t flags);
@@ -2953,7 +2954,7 @@ kfree_addr_ext(kalloc_heap_t kheap, void *data)
 	}
 }
 
-#if XNU_PLATFORM_MacOSX
+#if XNU_PLATFORM_MacOSX || IOKIT
 void
 kfree_external(void *addr, vm_size_t size);
 void
@@ -2963,7 +2964,7 @@ kfree_external(void *addr, vm_size_t size)
 
 	kfree_ext(kheap, addr, size);
 }
-#endif /* XNU_PLATFORM_MacOSX */
+#endif /* XNU_PLATFORM_MacOSX || IOKIT */
 
 void
 (kheap_free_bounded)(kalloc_heap_t kheap, void *addr,
@@ -3508,7 +3509,7 @@ kheap_startup_init(kalloc_heap_t kheap)
 
 #pragma mark IOKit/libkern helpers
 
-#if XNU_PLATFORM_MacOSX
+#if XNU_PLATFORM_MacOSX || IOKIT
 
 void *
 kern_os_malloc_external(size_t size);
@@ -3555,7 +3556,7 @@ kern_os_realloc_external(void *addr, size_t nsize)
 	return __kheap_realloc(KERN_OS_MALLOC, addr, osize - oob_offs, nsize, flags, NULL);
 }
 
-#endif /* XNU_PLATFORM_MacOSX */
+#endif /* XNU_PLATFORM_MacOSX || IOKIT */
 
 void
 kern_os_zfree(zone_t zone, void *addr, vm_size_t size)

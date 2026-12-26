@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -371,7 +372,9 @@ struct vm_object {
 	                                    * so this shouldn't be used for
 	                                    * policy decisions */
 	    has_been_clipped:1,            /* true if it's ever been clipped */
-	    __object4_unused_bits:5;
+	    code_replaced:1,               /* arm64e_compat.c: pages of this file have replaced instructions */
+	    code_kept:1,                   /* arm64e_compat.c: replace nothing in this file's pages any more */
+	    code_readers:3;                /* arm64e_compat.c: read() calls that need this file's pages as on the disk */
 
 #if VM_OBJECT_ACCESS_TRACKING
 	uint32_t        access_tracking_reads;

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1989, 1993
@@ -122,6 +123,7 @@
 
 #include <security/audit/audit.h>
 
+#if NETWORKING
 #include <net/if.h>
 #include <net/route.h>
 
@@ -137,6 +139,7 @@
 #include <netinet/tcp_timer.h>
 #include <netinet/tcp_var.h>
 #include <netinet/tcpip.h>
+#endif /* NETWORKING */
 /* for wait queue based select */
 #include <kern/waitq.h>
 #include <sys/vnode_internal.h>

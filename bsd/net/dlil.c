@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * NOTICE: This file was modified by SPARTA, Inc. in 2005 to introduce
  * support for mandatory and extensible security protections.  This notice
@@ -407,7 +408,11 @@ ifnet_needs_fsw_transport_netagent(ifnet_t ifp)
 	if (if_is_fsw_transport_netagent_enabled()) {
 		/* check if netagent has been manually enabled for ipsec/utun */
 		if (ifp->if_family == IFNET_FAMILY_IPSEC) {
+#if IPSEC
 			return ipsec_interface_needs_netagent(ifp);
+#else
+			return FALSE;
+#endif
 		} else if (ifp->if_family == IFNET_FAMILY_UTUN) {
 			return utun_interface_needs_netagent(ifp);
 		}

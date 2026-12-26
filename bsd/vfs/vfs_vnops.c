@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1989, 1993
@@ -189,6 +190,12 @@ vn_open_auth_finish(vnode_t vp, int fmode, vfs_context_t ctx)
 	if ((error = vnode_ref_ext(vp, fmode, 0)) != 0) {
 		goto bad;
 	}
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if ((fmode & FWRITE) && vp->v_type == VREG) {
+		extern void arm64e_compat_written(memory_object_control_t file, bool ever);     /* osfmk/arm64/arm64e_compat.h */
+		arm64e_compat_written(ubc_getobject(vp, UBC_FLAGS_NONE), false);
+	}
+#endif
 
 	/* Call out to allow 3rd party notification of open.
 	 * Ignore result of kauth_authorize_fileop call.
@@ -1202,7 +1209,19 @@ vn_read_common(vnode_t vp, struct uio *uio, int fflag, vfs_context_t ctx)
 		/* special case for swap files */
 		error = vn_read_swapfile(vp, uio);
 	} else {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		/* A read returns the file as on disk, without the patches of arm64e_compat.c. */
+		extern bool arm64e_compat_reading(memory_object_control_t file, uint64_t from, uint64_t bytes);
+		extern void arm64e_compat_read(memory_object_control_t file);
+		const bool signed_file = vp->v_type == VREG && uio_offset(uio) >= 0 && ubc_get_cs_blobs(vp) != NULL &&
+		    arm64e_compat_reading(ubc_getobject(vp, UBC_FLAGS_NONE), uio_offset(uio), uio_resid(uio));
+#endif
 		error = VNOP_READ(vp, uio, ioflag, ctx);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if (signed_file) {
+			arm64e_compat_read(ubc_getobject(vp, UBC_FLAGS_NONE));
+		}
+#endif
 	}
 
 	if (clippedsize) {
@@ -2333,6 +2352,12 @@ vnio_openfd(int fd, vniodesc_t *vniop)
 	need_drop = false;
 
 	error = vnode_ref_ext(vp, vnio->vnio_fflags, 0);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (error == 0 && (vnio->vnio_fflags & FWRITE) && vp->v_type == VREG) {
+		extern void arm64e_compat_written(memory_object_control_t file, bool ever);     /* osfmk/arm64/arm64e_compat.h */
+		arm64e_compat_written(ubc_getobject(vp, UBC_FLAGS_NONE), false);
+	}
+#endif
 	if (error == 0) {
 		*vniop = vnio;
 		vnio = NULL;

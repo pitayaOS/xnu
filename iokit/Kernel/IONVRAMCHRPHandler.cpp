@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <libkern/c++/OSBoundedPtr.h>
 
@@ -624,7 +625,8 @@ IONVRAMCHRPHandler::serializeVariables(void)
 	OSObject                          *tmpObject;
 	OSSharedPtr<OSCollectionIterator> iter;
 	OSSharedPtr<OSNumber>             generation;
-	uint8_t                           *nvramImage;
+	uint8_t                           *nvramImage, *readBack;
+	uint32_t                          nextBank;
 	NVRAMRegionInfo                   *currentRegion;
 	NVRAMRegionInfo                   variableRegions[] = { { kIONVRAMPartitionCommon, _commonPartitionOffset, _commonPartitionSize},
 								{ kIONVRAMPartitionSystem, _systemPartitionOffset, _systemPartitionSize} };
@@ -720,20 +722,46 @@ IONVRAMCHRPHandler::serializeVariables(void)
 	DEBUG_INFO("ok=%d\n", ok);
 	require(ok, exit);
 
-	nvram_set_apple_header(nvramImage, _bankSize, ++_generation, _version);
+	nvram_set_apple_header(nvramImage, _bankSize, _generation + 1, _version);
 
-	_currentBank = (_currentBank + 1) % _bankCount;
+	// The next bank becomes current only after it reads back intact. A retry must not erase the current bank.
+	nextBank = (_currentBank + 1) % _bankCount;
 
-	ret = _nvramController->select(_currentBank);
-	DEBUG_IFERROR(ret, "_currentBank=%#x, select=%#x\n", _currentBank, ret);
+	ret = _nvramController->select(nextBank);
+	DEBUG_IFERROR(ret, "nextBank=%#x, select=%#x\n", nextBank, ret);
 
-	ret = _nvramController->eraseBank();
-	DEBUG_IFERROR(ret, "eraseBank=%#x\n", ret);
+	if (ret == kIOReturnSuccess) {
+		ret = _nvramController->eraseBank();
+		DEBUG_IFERROR(ret, "eraseBank=%#x\n", ret);
+	}
 
-	ret = _nvramController->write(0, nvramImage, _bankSize);
-	DEBUG_IFERROR(ret, "write=%#x\n", ret);
+	if (ret == kIOReturnSuccess) {
+		ret = _nvramController->write(0, nvramImage, _bankSize);
+		DEBUG_IFERROR(ret, "write=%#x\n", ret);
+	}
 
 	_nvramController->sync();
+
+	if (ret == kIOReturnSuccess) {
+		readBack = IONewData(uint8_t, _bankSize);
+		if (readBack != nullptr) {
+			ret = _nvramController->read(0, readBack, _bankSize);
+			if (ret == kIOReturnSuccess && memcmp(readBack, nvramImage, _bankSize) != 0) {
+				ret = kIOReturnIOError;
+			}
+			IODeleteData(readBack, uint8_t, _bankSize);
+		}
+	}
+
+	if (ret != kIOReturnSuccess) {
+		DEBUG_ERROR("bank %#x not saved, ret=%#x; bank %#x stays current\n", nextBank, ret, _currentBank);
+		_nvramController->select(_currentBank);
+		IODeleteData(nvramImage, uint8_t, _bankSize);
+		goto exit;
+	}
+
+	_currentBank = nextBank;
+	_generation++;
 
 	if (_nvramImage) {
 		IODeleteData(_nvramImage, uint8_t, _bankSize);
@@ -864,8 +892,13 @@ IONVRAMCHRPHandler::findCurrentBank(uint32_t *gen)
 	struct apple_nvram_header storeHeader;
 	uint32_t                  maxGen = 0;
 	uint32_t                  currentBank = 0;
+	uint8_t                   *bank = nullptr;
 
 	NVRAMLOCKASSERTHELD(_controllerLock);
+
+	if (_bankSize >= sizeof(storeHeader)) {
+		bank = IONewData(uint8_t, _bankSize);
+	}
 
 	for (unsigned int i = 0; i < _bankCount; i++) {
 		NVRAMVersion bankVer;
@@ -876,9 +909,22 @@ IONVRAMCHRPHandler::findCurrentBank(uint32_t *gen)
 		bankVer = validateNVRAMVersion((uint8_t *)&storeHeader, sizeof(storeHeader), &bankGen);
 
 		if ((bankVer != kNVRAMVersionUnknown) && (bankGen >= maxGen)) {
+			// Apple's flash controller writes a bank from the start: a power cut leaves a valid, newer header on a
+			// half-written bank. If that bank is picked, the next save erases the good one.
+			if (bank != nullptr) {
+				if (_nvramController->read(0, bank, _bankSize) != kIOReturnSuccess ||
+				    nvram_get_adler(bank, bankVer) != adler32_with_version(bank, _bankSize, bankVer)) {
+					DEBUG_ALWAYS("bank %#x, gen=%#x: contents damaged, not used\n", i, bankGen);
+					continue;
+				}
+			}
 			currentBank = i;
 			maxGen = bankGen;
 		}
+	}
+
+	if (bank != nullptr) {
+		IODeleteData(bank, uint8_t, _bankSize);
 	}
 
 	DEBUG_ALWAYS("currentBank=%#x, gen=%#x\n", currentBank, maxGen);

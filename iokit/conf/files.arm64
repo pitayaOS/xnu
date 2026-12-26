@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 iokit/Families/IONVRAM/IONVRAMController.cpp				optional iokitcpp
 
 # Power Domains
@@ -5,4 +6,12 @@ iokit/Kernel/IOPMrootDomain.cpp    					optional iokitcpp
 
 # SMP
 iokit/Kernel/arm/AppleARMSMP.cpp    					optional iokitcpp
-
+iokit/Kernel/arm/BCM2711PlatformExpert.cpp			optional iokitcpp
+iokit/Kernel/arm/BCM2711CPU.cpp					optional iokitcpp
+iokit/Kernel/arm/BCM2711InterruptController.cpp			optional iokitcpp
+iokit/Kernel/arm/BCM2711Serial.cpp				optional iokitcpp
+iokit/Kernel/arm/BCM2711InterruptTests.cpp			optional iokitcpp
+iokit/Kernel/arm/BCM2712PlatformExpert.cpp			optional iokitcpp
+iokit/Kernel/arm/BCM2712CPU.cpp					optional iokitcpp
+iokit/Kernel/arm/BCM2712InterruptController.cpp			optional iokitcpp
+iokit/Kernel/arm/BCM2712Serial.cpp				optional iokitcpp

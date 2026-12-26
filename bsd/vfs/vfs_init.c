@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1989, 1993
@@ -422,6 +423,12 @@ vfsinit(void)
 #endif
 
 	nspace_resolver_init();
+
+#if CONFIG_HFS_STATIC
+	/* Register after the VFS tables exist, before root mount discovery. */
+	extern void hfs_static_init(void);
+	hfs_static_init();
+#endif
 
 #if CONFIG_EXCLAVES
 	vfs_exclave_fs_start();

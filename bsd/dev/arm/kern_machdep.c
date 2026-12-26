@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2000-2024 Apple Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	Copyright (C) 1990,  NeXT, Inc.
  *
@@ -91,6 +92,10 @@ ml_grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype, cpu_subtype_t ex
 				return 10;
 			case CPU_SUBTYPE_ARM64_ALL:
 				return 9;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+			case CPU_SUBTYPE_ARM64E:        /* arm64e_compat.c */
+				return 8;
+#endif
 			}
 			break;
 

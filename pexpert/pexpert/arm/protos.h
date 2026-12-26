@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #ifndef _PEXPERT_ARM_PROTOS_H
 #define _PEXPERT_ARM_PROTOS_H
 
@@ -53,6 +54,11 @@ typedef enum serial_device {
 kern_return_t serial_irq_enable(serial_device_t device);
 kern_return_t serial_irq_action(serial_device_t device);
 bool serial_irq_filter(serial_device_t device);
+
+/* PL011 RX; returns true if it has set up the wait of the serial keyboard thread */
+bool serial_rx_wait_prepare(uint64_t deadline);
+void serial_rx_irq_disable(void);
+void serial_rx_irq_stats(uint64_t *interrupts, uint64_t *errors);
 
 void serial_go_to_sleep(void);
 #endif /* PRIVATE */

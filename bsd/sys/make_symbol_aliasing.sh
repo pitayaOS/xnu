@@ -21,6 +21,7 @@
 # 
 # @APPLE_OSREFERENCE_LICENSE_HEADER_END@
 #
+# Changed by blacktop, 2025-2026, for builds outside Apple; see CREDITS.md.
 
 function usage() {
     echo "Usage: $0 <sdk> <output>" 1>&2
@@ -34,7 +35,7 @@ fi
 SDKROOT="$1"
 OUTPUT="$2"
 
-AVAILABILITY_PL="${SDKROOT}/${DRIVERKITROOT}/usr/local/libexec/availability.pl"
+AVAILABILITY_PL="${FAKEROOT_DIR}/usr/local/libexec/availability.pl"
 
 if [ ! -x "${AVAILABILITY_PL}" ] ; then
     echo "Unable to locate ${AVAILABILITY_PL} (or not executable)" >&2

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1982, 1986, 1988, 1990, 1993
  *	The Regents of the University of California.  All rights reserved.
@@ -1604,8 +1605,10 @@ sendit:
 #endif
 		ipf_unref();
 	}
-skip_ipsec:
 #endif /* IPSEC */
+#if IPSEC || NECP
+skip_ipsec:
+#endif
 
 
 	/* 127/8 must not appear on wire - RFC1122 */

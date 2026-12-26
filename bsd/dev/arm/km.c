@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2000-2007 Apple Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1992 NeXT Computer, Inc.  All rights reserved.
  *
@@ -54,6 +55,9 @@ kminit(void)
 	km_tty[0] = ttymalloc();
 	km_tty[0]->t_dev = makedev(12, 0);
 	initialized = 1;
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	serial_keyboard_init();
+#endif
 }
 
 /*
@@ -192,12 +196,17 @@ kmioctl(dev_t dev, u_long cmd, caddr_t data, int flag, proc_t p)
 		break;
 
 	case TIOCSWINSZ:
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		/* The serial terminal emulator supplies the window dimensions. */
+		goto fallthrough;
+#else
 		/*
 		 * Prevent changing of console size -- this ensures that
 		 * login doesn't revert to the termcap-defined size
 		 */
 		error = EINVAL;
 		break;
+#endif
 
 	/* Bodge in the CLOCAL flag as the km device is always local */
 	case TIOCSETA_32:

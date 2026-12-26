@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <sys/errno.h>
 
@@ -64,6 +65,10 @@
 #include <ptrauth.h>
 #include <arm/misc_protos.h>
 #endif /* defined(HAS_APPLE_PAC) */
+#if defined(HAS_APPLE_PAC) || defined(ARM64_BOARD_CONFIG_BCM2712)
+#define FIXUP_ARM64E 1
+#endif
+/* Without PAC, the authenticated pointers of an arm64e image are stored unsigned. */
 
 
 /* For speculation macros */
@@ -557,7 +562,7 @@ fixupPage32(
 	return KERN_SUCCESS;
 }
 
-#if defined(HAS_APPLE_PAC)
+#if FIXUP_ARM64E
 /*
  * Sign a pointer needed for fixups.
  */
@@ -577,6 +582,10 @@ signPointer(
 		return KERN_SUCCESS;
 	}
 
+#if !defined(HAS_APPLE_PAC)
+	(void)loc; (void)addrDiv; (void)diversity; (void)key; (void)pager;
+	*signedAddr = unsignedAddr;
+#else
 	uint64_t extendedDiscriminator = diversity;
 	if (addrDiv) {
 		extendedDiscriminator = __builtin_ptrauth_blend_discriminator(loc, extendedDiscriminator);
@@ -600,6 +609,7 @@ signPointer(
 		}
 		return KERN_FAILURE;
 	}
+#endif /* !defined(HAS_APPLE_PAC) */
 	return KERN_SUCCESS;
 }
 
@@ -922,7 +932,7 @@ fixup_page(
 	 * Route to the appropriate fixup routine
 	 */
 	switch (hdr->mwli_pointer_format) {
-#if defined(HAS_APPLE_PAC)
+#if FIXUP_ARM64E
 	case DYLD_CHAINED_PTR_ARM64E:
 		fixupPageAuth64(userVA, contents, pager, segInfo, pageIndex, false);
 		break;

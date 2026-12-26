@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1989, 1993
@@ -1010,7 +1011,7 @@ vfs_fsadd(struct vfs_fsentry *vfe, vfstable_t *handle)
 			lck_mtx_unlock(&vfs_typenum_mtx);
 			return EINVAL;
 		}
-		if (maxvfstypenum < OID_AUTO_START) {
+		if (newvfstbl->vfc_typenum >= maxvfstypenum) {
 			/* getvfsbyname checks up to but not including maxvfstypenum */
 			maxvfstypenum = newvfstbl->vfc_typenum + 1;
 		}
@@ -3203,6 +3204,13 @@ vnode_setattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
 	active = vap->va_active & ~VNODE_ATTR_RDONLY;
 #endif
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* truncate() does not raise v_writecount. */
+	if (VATTR_IS_ACTIVE(vap, va_data_size) && vp->v_type == VREG) {
+		extern void arm64e_compat_written(memory_object_control_t file, bool ever);     /* osfmk/arm64/arm64e_compat.h */
+		arm64e_compat_written(ubc_getobject(vp, UBC_FLAGS_NONE), vp->v_writecount == 0);
+	}
+#endif
 	error = VNOP_SETATTR(vp, vap, ctx);
 
 	if ((error == 0) && !VATTR_ALL_SUPPORTED(vap)) {

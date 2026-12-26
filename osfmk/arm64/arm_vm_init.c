@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <mach_kdp.h>
 #include <debug.h>
@@ -125,6 +126,11 @@ SECURITY_READ_ONLY_LATE(vm_offset_t) vm_kernelcache_top;
 SECURITY_READ_ONLY_LATE(unsigned long) gVirtBase;
 SECURITY_READ_ONLY_LATE(unsigned long) gPhysBase;
 SECURITY_READ_ONLY_LATE(unsigned long) gPhysSize;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+SECURITY_READ_ONLY_LATE(unsigned long) gLowPhysBase;
+SECURITY_READ_ONLY_LATE(unsigned long) gLowPhysSize;
+SECURITY_READ_ONLY_LATE(static const char *) low_memory_verdict = "not asked for";
+#endif
 SECURITY_READ_ONLY_LATE(unsigned long) gT0Sz = T0SZ_BOOT;
 SECURITY_READ_ONLY_LATE(unsigned long) gT1Sz = T1SZ_BOOT;
 
@@ -1040,7 +1046,11 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
 		if ((pa + len) > real_avail_end) {
 			_end -= (pa + len - real_avail_end);
 		}
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		assert(isphysmem(start - gVirtBase + gPhysBase - pa_offset));
+#else
 		assert((start - gVirtBase + gPhysBase - pa_offset) >= gPhysBase);
+#endif
 
 		/* Round up to the nearest PAGE_SIZE boundary when creating mappings:
 		 * PAGE_SIZE may be a multiple of ARM_PGBYTES, and we don't want to leave
@@ -1140,7 +1150,11 @@ arm_vm_page_granular_prot(vm_offset_t start, unsigned long size, pmap_paddr_t pa
 
 			tte2 = arm_kva_to_tte(align_start);
 
-			if ((pa >= gPhysBase) && (pa < real_avail_end)) {
+			if (((pa >= gPhysBase) && (pa < real_avail_end))
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+			    || ((pa - gLowPhysBase) < gLowPhysSize)
+#endif
+			    ) {
 				tmplate = (pa & ARM_TTE_BLOCK_L2_MASK) | ARM_TTE_TYPE_BLOCK
 				    | ARM_TTE_VALID | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_NX
 				    | ARM_TTE_BLOCK_AP(pte_prot_APX) | ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY)
@@ -1639,6 +1653,14 @@ arm_vm_physmap_init(boot_args *args)
 	arm_vm_physmap_slide(temp_ptov_table, (args->topOfKernelData - gPhysBase + gVirtBase),
 	    real_avail_end - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (gLowPhysSize != 0) {
+		// the low region is only 2 MB aligned; L3 tables map its ends inside a 32 MB L2 block
+		arm_vm_physmap_slide(temp_ptov_table, gLowPhysBase - gPhysBase + gVirtBase, gLowPhysSize, AP_RWNA,
+		    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
+	}
+#endif
+
 	assert((temp_ptov_table[ptov_index - 1].va + temp_ptov_table[ptov_index - 1].len) <= physmap_end);
 
 	// Sort in descending order of segment length.  LUT traversal is linear, so largest (most likely used)
@@ -1670,6 +1692,19 @@ arm_vm_prot_finalize(boot_args * args __unused)
 	 */
 
 	ml_static_mfree(phystokv(gPhysBase), segLOWEST - gVirtBase);
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (gLowPhysSize != 0) {
+		const uint64_t start = mach_absolute_time();
+		ml_static_mfree(phystokv(gLowPhysBase), gLowPhysSize);
+		uint64_t ns;
+		absolutetime_to_nanoseconds(mach_absolute_time() - start, &ns);
+		printf("low memory: 0x%lx to 0x%lx is macOS's too, %lu MB, handed over in %llu ms\n", gLowPhysBase,
+		    gLowPhysBase + gLowPhysSize, gLowPhysSize >> 20, ns / NSEC_PER_MSEC);
+	} else {
+		printf("low memory: none (%s)\n", low_memory_verdict);
+	}
+#endif
 
 	/*
 	 * KTRR support means we will be mucking with these pages and trying to
@@ -1807,6 +1842,140 @@ init_ptpages(tt_entry_t *tt, vm_map_address_t start, vm_map_address_t end, bool 
 #define ARM64_PHYSMAP_SLIDE_RANGE (1ULL << 30) // 1 GB
 #define ARM64_PHYSMAP_SLIDE_MASK  (ARM64_PHYSMAP_SLIDE_RANGE - 1)
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+static bool
+low_memory_meets(uint64_t base, uint64_t size, uint64_t other, uint64_t length)
+{
+	return length != 0 && other < base + size && base < other + length;
+}
+
+static bool
+low_memory_names(char const *list, unsigned int size, char const *part)
+{
+	const size_t length = strlen(part);
+
+	/* `compatible` is a list of NUL-terminated strings. */
+	for (size_t i = 0; i + length <= size; i++) {
+		if (memcmp(list + i, part, length) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * A PCIe device cannot reach RAM at a bus address inside an outbound window of its host bridge. The
+ * access is routed to the devices and a read reports no error. Cells of `ranges`: PCI space, bus
+ * address low, high, CPU address low, high, size low, high. "knows-low-memory" on a bridge or RP1
+ * node says that its driver accounts for the low region.
+ */
+static bool
+low_memory_bridges_agree(DTEntry node, uint64_t base, uint64_t length, unsigned int depth, bool *known)
+{
+	OpaqueDTEntryIterator iter;
+	DTEntry child;
+	char const *compatible;
+	uint32_t const *cell;
+	void const *any;
+	unsigned int size = 0;
+	bool bridge = false, rp1 = false;
+
+	if (SecureDTGetProperty(node, "compatible", (void const **)&compatible, &size) == kSuccess) {
+		bridge = low_memory_names(compatible, size, "pcie");
+		rp1 = low_memory_names(compatible, size, "raspberrypi,rp1") && !low_memory_names(compatible, size, "raspberrypi,rp1-");
+	}
+	if (bridge || rp1) {
+		if (SecureDTGetProperty(node, "knows-low-memory", &any, &size) != kSuccess) {
+			*known = false;
+		}
+		if (SecureDTGetProperty(node, "ranges", (void const **)&cell, &size) == kSuccess) {
+			if (size % (7 * sizeof(*cell)) != 0) {
+				return false;
+			}
+			for (unsigned int i = 0; i < size / sizeof(*cell); i += 7) {
+				const uint64_t bus = cell[i + 1] | (uint64_t)cell[i + 2] << 32, window = cell[i + 5] | (uint64_t)cell[i + 6] << 32;
+				if (window > UINT64_MAX - bus || low_memory_meets(base, length, bus, window)) {
+					return false;
+				}
+			}
+		} else if (bridge) {
+			return false;
+		}
+	}
+	if (depth == 0 || SecureDTInitEntryIterator(node, &iter) != kSuccess) {
+		return depth != 0;
+	}
+	while (SecureDTIterateEntries(&iter, &child) == kSuccess) {
+		if (!low_memory_bridges_agree(child, base, length, depth - 1, known)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * /chosen/low-memory: start and length of one unused region of RAM below the kernel, computed by
+ * the loader on every boot. Handing the VM a page that the firmware owns silently corrupts data.
+ */
+static void
+low_memory_find(uint64_t memory_size, boot_args *args)
+{
+	DTEntry entry;
+	unsigned int size = 0, on = 0;
+	uint64_t const *low, *pram, *launcher;
+	const uint64_t block = 2 * 1024 * 1024; /* contiguous hint range with 16K pages */
+
+	if (!PE_parse_boot_argn("lowmem", &on, sizeof(on)) || on != 1) {
+		return;
+	}
+	low_memory_verdict = "the loader names none";
+	if (SecureDTLookupEntry(NULL, "/chosen", &entry) != kSuccess ||
+	    SecureDTGetProperty(entry, "low-memory", (void const **)&low, &size) != kSuccess ||
+	    size != 2 * sizeof(*low) || low[1] == 0) {
+		return;
+	}
+	const uint64_t base = low[0], length = low[1];
+
+	low_memory_verdict = "not whole 2 MB of memory below the kernel";
+	if (((base | length) & (block - 1)) != 0 || base < block || base >= gPhysBase || length > gPhysBase - base ||
+	    base < gDramBase || base + length > gDramBase + gDramSize) {
+		return;
+	}
+	low_memory_verdict = "maxmem is given";
+	if (memory_size != 0) {
+		return;
+	}
+	low_memory_verdict = "it meets the panic log";
+	if (SecureDTLookupEntry(NULL, "/pram", &entry) != kSuccess ||
+	    SecureDTGetProperty(entry, "reg", (void const **)&pram, &size) != kSuccess || size != 2 * sizeof(*pram) ||
+	    low_memory_meets(base, length, pram[0], pram[1])) {
+		return;
+	}
+	low_memory_verdict = "it meets the program that starts the other cores";
+	if (SecureDTLookupEntry(NULL, "/cpus/cpu0", &entry) != kSuccess ||
+	    (SecureDTGetProperty(entry, "psci-entry-addr", (void const **)&launcher, &size) == kSuccess &&
+	    (size != sizeof(*launcher) || low_memory_meets(base, length, trunc_page(launcher[0]), PAGE_SIZE)))) {
+		return;
+	}
+	low_memory_verdict = "it meets the framebuffer";
+	if (low_memory_meets(base, length, args->Video.v_baseAddr & ~3ULL, args->Video.v_rowBytes * args->Video.v_height)) {
+		return;
+	}
+	low_memory_verdict = "a PCIe window lies over it, where devices cannot reach memory";
+	bool known = true;
+	if (SecureDTLookupEntry(NULL, "/", &entry) != kSuccess || !low_memory_bridges_agree(entry, base, length, 8, &known)) {
+		return;
+	}
+	low_memory_verdict = "the driver of a PCIe bridge or of RP1 does not say that it knows of it";
+	if (!known) {
+		return;
+	}
+	low_memory_verdict = "taken";
+	gLowPhysBase = base;
+	gLowPhysSize = length;
+}
+#endif /* ARM64_BOARD_CONFIG_BCM2712 */
+
 void
 arm_vm_init(uint64_t memory_size, boot_args * args)
 {
@@ -1848,6 +2017,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	} else {
 		max_mem_actual = mem_actual;
 	}
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	low_memory_find(memory_size, args);
+#endif
 #if !defined(ARM_LARGE_MEMORY)
 	if (mem_size >= ((VM_MAX_KERNEL_ADDRESS - VM_MIN_KERNEL_ADDRESS) / 2)) {
 		panic("Unsupported memory configuration %lx", mem_size);
@@ -1855,7 +2027,16 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 #endif
 
 #if defined(ARM_LARGE_MEMORY)
-	unsigned long physmap_l1_entries = ((real_phys_size + ARM64_PHYSMAP_SLIDE_RANGE) >> ARM_TT_L1_SHIFT) + 1;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * One spare L2 block each for the low region and the rest of memory. arm_vm_physmap_slide()
+	 * pads the VA to the PA's offset within an L2 block.
+	 */
+	const vm_size_t low_physmap_size = gLowPhysSize != 0 ? gLowPhysSize + 2 * ARM_TT_TWIG_SIZE : 0;
+#else
+	const vm_size_t low_physmap_size = 0;
+#endif
+	unsigned long physmap_l1_entries = ((real_phys_size + low_physmap_size + ARM64_PHYSMAP_SLIDE_RANGE) >> ARM_TT_L1_SHIFT) + 1;
 	physmap_base = VM_MIN_KERNEL_ADDRESS - (physmap_l1_entries << ARM_TT_L1_SHIFT);
 #else
 	physmap_base = phystokv(args->topOfKernelData);
@@ -1884,7 +2065,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 #if defined(ARM_LARGE_MEMORY)
 	/* For large memory systems with no PPL such as virtual machines */
 	static_memory_end = phystokv(args->topOfKernelData);
-	physmap_end = physmap_base + real_phys_size;
+	physmap_end = physmap_base + real_phys_size + low_physmap_size;
 #else
 	static_memory_end = physmap_base + mem_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE); // worst possible case for block alignment
 	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
@@ -2223,6 +2404,11 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 
 	sane_size = mem_size - (avail_start - gPhysBase);
 	max_mem = mem_size;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* counted as wired until arm_vm_prot_finalize() hands it over */
+	sane_size += gLowPhysSize;
+	max_mem += gLowPhysSize;
+#endif
 	vm_kernel_slid_base = segLOWESTTEXT;
 	// vm_kernel_slide is set by arm_init()->arm_slide_rebase_and_sign_image()
 	vm_kernel_stext = segTEXTB;

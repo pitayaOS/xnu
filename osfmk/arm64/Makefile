@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 export MakeInc_cmd=$(SRCROOT)/makedefs/MakeInc.cmd
 export MakeInc_def=$(SRCROOT)/makedefs/MakeInc.def
 export MakeInc_rule=$(SRCROOT)/makedefs/MakeInc.rule
@@ -46,6 +47,9 @@ INSTALL_SF_MD_LCL_LIST = \
 
 # Headers used to compile xnu
 EXPORT_MD_LIST = \
+	bcm2711_interrupt.h \
+	bcm2712_interrupt.h \
+	bcm2712_entropy.h \
 	cpc_arm64.h \
 	hv_hvc.h \
 	lowglobals.h \

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /**
  * Machine-dependent structures for the physical map module.
  *
@@ -115,6 +116,12 @@
  * Upper limit on how many pages can be consumed by bootstrap page tables
  */
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+#elif defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * With 4K pages an L2 table maps 1GB. 16GB of DRAM, 1GB of physmap slide and the kernel take up to
+ * 19 L2 tables and an L1, for each of V=P and KVA. start.s does not check the size.
+ */
+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 40)
 #else /* defined(ARM_LARGE_MEMORY) */
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
 #endif /* defined(ARM_LARGE_MEMORY) */

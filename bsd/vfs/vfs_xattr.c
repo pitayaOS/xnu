@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * NOTICE: This file was modified by SPARTA, Inc. in 2005 to introduce
  * support for mandatory and extensible security protections.  This notice
@@ -416,9 +417,11 @@ vnode_setasnamedstream_internal(vnode_t vp, vnode_t svp)
 {
 	uint32_t streamflags = VISNAMEDSTREAM;
 
+#if NAMEDSTREAMS
 	if ((vp->v_mount->mnt_kern_flag & MNTK_NAMED_STREAMS) == 0) {
 		streamflags |= VISSHADOW;
 	}
+#endif
 
 	/* Tag the vnode. */
 	vnode_lock_spin(svp);

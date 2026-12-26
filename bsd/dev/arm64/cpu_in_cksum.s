@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 /* 
  * This assembly was previously cloned from ../arm/cpu_in_cksum.s (__arm__)
@@ -455,6 +456,8 @@ Lin_cksum_whoops:
 	mov	x0, #-1
 	ret	lr
 
+.section __TEXT,__cstring,cstring_literals
 Lin_cksum_whoops_str:
 	.asciz	"os_cpu_in_cksum_mbuf: out of data\n"
+	.text
 	.align	5

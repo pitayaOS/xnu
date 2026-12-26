@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <IOKit/IODeviceTreeSupport.h>
 #include <libkern/c++/OSContainers.h>
@@ -1201,6 +1202,12 @@ void
 IODTGetCellCounts( IORegistryEntry * regEntry,
     UInt32 * sizeCount, UInt32 * addressCount)
 {
+	/* A nub not yet attached to the plane has no parent there. */
+	if (regEntry == NULL) {
+		*sizeCount = 1;
+		*addressCount = 2;
+		return;
+	}
 	if (!GetUInt32( regEntry, gIODTSizeCellKey, sizeCount)) {
 		*sizeCount = 1;
 	}

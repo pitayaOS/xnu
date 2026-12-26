@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #include <string.h>
 #include <sys/systm.h>
@@ -13662,6 +13663,7 @@ necp_socket_get_effective_mtu(struct inpcb *inp, u_int32_t current_mtu)
 
 			if (tunnel_interface != NULL) {
 				u_int32_t direct_tunnel_mtu = tunnel_interface->if_mtu;
+#if IPSEC
 				u_int32_t delegate_tunnel_mtu = (tunnel_interface->if_delegated.ifp != NULL) ? tunnel_interface->if_delegated.ifp->if_mtu : 0;
 				const char ipsec_prefix[] = "ipsec";
 				if (delegate_tunnel_mtu != 0 &&
@@ -13683,6 +13685,9 @@ necp_socket_get_effective_mtu(struct inpcb *inp, u_int32_t current_mtu)
 					// For non-ipsec interfaces, just return the tunnel MTU
 					return direct_tunnel_mtu;
 				}
+#else
+				return direct_tunnel_mtu;
+#endif
 			}
 		}
 	}

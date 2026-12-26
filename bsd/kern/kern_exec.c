@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Mach Operating System
@@ -270,15 +271,17 @@ SYSCTL_INT(_vm, OID_AUTO, vm_shared_region_reslide_aslr,
 #endif
 #endif /* __has_feature(ptrauth_calls) */
 
-#if DEVELOPMENT || DEBUG
+#if (DEVELOPMENT || DEBUG) && MACH_KDP
 static TUNABLE(bool, enable_dext_coredumps_on_panic, "dext_panic_coredump", true);
-#else
+#elif MACH_KDP
 static TUNABLE(bool, enable_dext_coredumps_on_panic, "dext_panic_coredump", false);
-#endif
+#endif /* MACH_KDP */
+#if MACH_KDP
 extern kern_return_t kern_register_userspace_coredump(task_t task, const char * name, boolean_t emergency);
 #define USERSPACE_COREDUMP_PANIC_ENTITLEMENT "com.apple.private.enable-coredump-on-panic"
 #define USERSPACE_COREDUMP_PANIC_SEED_ENTITLEMENT \
 	"com.apple.private.enable-coredump-on-panic-seed-privacy-approved"
+#endif /* MACH_KDP */
 
 extern void proc_apply_task_networkbg_internal(proc_t, thread_t);
 extern void task_set_did_exec_flag(task_t task);
@@ -965,6 +968,12 @@ set_proc_name(struct image_params *imgp, proc_t p)
 
 	bcopy((caddr_t)imgp->ip_ndp->ni_cnd.cn_nameptr, (caddr_t)p->p_comm, buflen);
 	p->p_comm[buflen] = '\0';
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern int bcm2712_proclog;
+	if (bcm2712_proclog) {
+		printf("[exec] %d %s\n", proc_getpid(p), p->p_name);
+	}
+#endif
 
 	/*
 	 * This happens during image activation, so the crash behavior flags from
@@ -1940,7 +1949,9 @@ exec_mach_imgact(struct image_params *imgp)
 	int                     exec = (imgp->ip_flags & IMGPF_EXEC);
 	os_reason_t             exec_failure_reason = OS_REASON_NULL;
 	boolean_t               reslide = FALSE;
+#if MACH_KDP
 	char *                  userspace_coredump_name = NULL;
+#endif /* MACH_KDP */
 
 	/*
 	 * make sure it's a Mach-O 1.0 or Mach-O 2.0 binary; the difference
@@ -2081,6 +2092,14 @@ grade:
 
 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
 		    proc_getpid(p), OS_REASON_EXEC, EXEC_EXIT_REASON_BAD_MACHO, 0, 0);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		{
+			extern int bcm2712_proclog;
+			if (bcm2712_proclog) {
+				printf("[load] %d %s: load_machfile %d, errno %d\n", proc_getpid(p), imgp->ip_vp->v_name ? imgp->ip_vp->v_name : "?", lret, error);
+			}
+		}
+#endif
 		if (lret == LOAD_BADMACHO_UPX) {
 			set_proc_name(imgp, p);
 			exec_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_UPX);
@@ -2832,6 +2851,7 @@ cleanup_rosetta_fp:
 		wakeup((caddr_t)p->p_pptr);
 	}
 
+#if MACH_KDP
 	/*
 	 * Set up dext coredumps on kernel panic.
 	 * This requires the following:
@@ -2861,6 +2881,7 @@ cleanup_rosetta_fp:
 		kfree_data(userspace_coredump_name, userspace_coredump_name_len + 1);
 		userspace_coredump_name = NULL;
 	}
+#endif /* MACH_KDP */
 
 	goto done;
 
@@ -6990,7 +7011,7 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE, exe_boothash_salt_generate);
 #define DYLD_FLAGS_KEY "dyld_flags="
 #define SUBSYSTEM_ROOT_PATH_KEY "subsystem_root_path="
 #define APP_BOOT_SESSION_KEY "executable_boothash="
-#if __has_feature(ptrauth_calls)
+#if __has_feature(ptrauth_calls) || defined(ARM64_BOARD_CONFIG_BCM2712)
 #define PTRAUTH_DISABLED_FLAG "ptrauth_disabled=1"
 #endif /* __has_feature(ptrauth_calls) */
 #define MAIN_TH_PORT_KEY "th_port="
@@ -7041,6 +7062,14 @@ exec_add_entropy_key(struct image_params *imgp,
 extern uint64_t dyld_flags;
 #endif
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* No PAC: every arm64e image runs without keys. */
+static inline bool
+is_arm64e_running_as_arm64(const struct image_params *imgp)
+{
+	return (imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E;
+}
+#endif
 #if __has_feature(ptrauth_calls)
 static inline bool
 is_arm64e_running_as_arm64(const struct image_params *imgp)
@@ -7242,7 +7271,7 @@ exec_add_apple_strings(struct image_params *imgp,
 
 		imgp->ip_applec++;
 	}
-#if __has_feature(ptrauth_calls)
+#if __has_feature(ptrauth_calls) || defined(ARM64_BOARD_CONFIG_BCM2712)
 	if (is_arm64e_running_as_arm64(imgp)) {
 		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(PTRAUTH_DISABLED_FLAG), UIO_SYSSPACE, FALSE);
 		if (error) {

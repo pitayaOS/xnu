@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #ifndef _ARM_MEMORY_TYPES_H_
 #define _ARM_MEMORY_TYPES_H_
 
@@ -41,7 +42,7 @@
 #define VM_WIMG_POSTED                    (VM_MEM_COHERENT | VM_MEM_NOT_CACHEABLE | VM_MEM_GUARDED | VM_MEM_EARLY_ACK) // 0x27
 #define VM_WIMG_WTHRU                     (VM_MEM_WRITE_THROUGH | VM_MEM_COHERENT | VM_MEM_GUARDED) // 0xb
 #define VM_WIMG_WCOMB                     (VM_MEM_NOT_CACHEABLE | VM_MEM_COHERENT) // 0x6
-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
+#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(ARM64_BOARD_CONFIG_BCM2712)
 #define VM_WIMG_RT                        (VM_WIMG_WCOMB | VM_MEM_RT) // 0x16
 #else
 #define VM_WIMG_RT                        (VM_WIMG_IO | VM_MEM_RT) // 0x17

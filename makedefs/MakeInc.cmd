@@ -1,4 +1,5 @@
 # -*- mode: makefile;-*-
+# Changed by blacktop, 2025-2026, for builds outside Apple; see CREDITS.md.
 #
 # Copyright (C) 1999-2020 Apple Inc. All rights reserved.
 #
@@ -231,10 +232,10 @@ ifeq ($(origin CXX),default)
 	export CXX := $(shell $(XCRUN) -sdk $(SDKROOT) -find clang++)
 endif
 ifeq ($(origin MIG),undefined)
-	export MIG := $(shell $(XCRUN) -sdk $(SDKROOT) -find mig)
+	export MIG := $(shell find $(FAKEROOT_DIR) -name "mig")
 endif
 ifeq ($(origin MIGCOM),undefined)
-	export MIGCOM := $(shell $(XCRUN) -sdk $(SDKROOT) -find migcom)
+	export MIGCOM := $(shell find $(FAKEROOT_DIR) -name "migcom")
 endif
 ifeq ($(origin MIGCC),undefined)
 	export MIGCC := $(CC)

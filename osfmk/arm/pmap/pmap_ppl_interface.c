@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /**
  * This file is meant to contain all of the PPL entry points and PPL-specific
  * functionality.
@@ -139,7 +140,7 @@ pmap_release_ppl_pages_to_kernel(void)
 		 */
 		vm_object_lock(pmap_object);
 
-		mem = vm_page_lookup(pmap_object, (pa - gPhysBase));
+		mem = vm_page_lookup(pmap_object, (pa - vm_first_phys));
 		assert(mem != VM_PAGE_NULL);
 		assert(VM_PAGE_WIRED(mem));
 

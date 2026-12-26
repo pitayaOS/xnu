@@ -26,6 +26,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1989, 1993
@@ -1927,6 +1928,27 @@ vfs_mount_recovery(void)
 	return 0;
 #endif
 }
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * Mounts Preboot before the first program starts; on a Mac dyld's libignition does it. The
+ * cryptexes are plain directories there, and one of them holds dyld's shared cache.
+ */
+void vfs_mount_preboot(void);
+void
+vfs_mount_preboot(void)
+{
+	char path[] = PLATFORM_PREBOOT_VOLUME_MOUNT_POINT;
+
+	if (strcmp(rootvnode->v_mount->mnt_vfsstat.f_fstypename, "apfs") != 0 || vnode_get(rootvnode) != 0) {
+		return;
+	}
+	int error = kernel_mount(rootvnode->v_mount->mnt_vfsstat.f_fstypename, NULLVP, NULLVP, path, rootvnode->v_mount, 0, 0,
+	    KERNEL_MOUNT_PREBOOTVOL, vfs_context_kernel());
+	printf("Preboot: %s (%d)\n", error ? "not mounted" : "mounted", error);
+	vnode_put(rootvnode);
+}
+#endif
 
 /*
  * Lookup a mount point by filesystem identifier.

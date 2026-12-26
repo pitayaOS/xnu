@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <arm/caches_internal.h>
 #include <arm/cpu_data.h>
@@ -33,6 +34,9 @@
 #include <arm/thread.h>
 #include <arm/rtclock.h>
 #include <arm/trap_internal.h> /* for IS_ARM_GDB_TRAP() et al */
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <arm64/arm64e_compat.h>
+#endif
 #include <arm64/proc_reg.h>
 #include <arm64/machine_machdep.h>
 #include <kern/cpc.h>
@@ -1010,6 +1014,11 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
 			break;
 		}
 #endif /* CONFIG_XNUPOST */
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if (!is_user && arm64e_kext_fixup(context)) {
+			break;
+		}
+#endif
 		handle_uncategorized(&context->ss);
 		break;
 
@@ -1049,6 +1058,11 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
 
 	case ESR_EC_SW_STEP_DEBUG_EL0:
 		if (FSC_DEBUG_FAULT == ISS_SSDE_FSC(esr)) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+			if (PSR64_IS_USER(get_saved_state_cpsr(state)) && arm64e_step_in_stub(state)) {
+				break;
+			}
+#endif
 			handle_sw_step_debug(state);
 		}
 		panic("Unsupported Class %u event code. state=%p class=%u esr=%llu far=%p",
@@ -1188,6 +1202,26 @@ handle_uncategorized(arm_saved_state_t *state)
 	mach_exception_data_type_t codes[2]  = {EXC_ARM_UNDEFINED};
 	mach_msg_type_number_t     numcodes  = 2;
 	uint32_t                   instr     = 0;
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	const user_addr_t undefined_at = get_saved_state_pc(state);
+
+	if (arm64e_compat_fixup(state)) {
+		if (get_saved_state_pc(state) != undefined_at) {
+			/*
+			 * Emulating the instruction completes the debugger's single step. A context
+			 * switch before the return sets PSR64_SS again (arm_debug_set()), and one
+			 * more instruction would run.
+			 */
+			if ((get_saved_state_cpsr(state) & PSR64_SS) && current_thread()->machine.DebugData != NULL &&
+			    (current_thread()->machine.DebugData->uds.ds64.mdscr_el1 & 1)) {
+				handle_sw_step_debug(state);
+			}
+			set_saved_state_cpsr(state, get_saved_state_cpsr(state) & ~(uint32_t)PSR64_SS);
+		}
+		return;
+	}
+#endif
 
 	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
 
@@ -2072,6 +2106,9 @@ handle_user_abort(arm_saved_state_t *state, uint64_t esr, vm_offset_t fault_addr
 #endif
 
 	codes[1] = fault_addr;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	arm64e_out_of_stub(state);
+#endif
 #if __has_feature(ptrauth_calls)
 	bool is_data_abort = (ESR_EC(esr) == ESR_EC_DABORT_EL0);
 	if (user_fault_matches_pac_error_code(fault_addr, get_saved_state_pc(state), is_data_abort)) {

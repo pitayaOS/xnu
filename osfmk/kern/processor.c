@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -217,7 +218,9 @@ struct processor        PERCPU_DATA(processor);
 static timer_call_func_t running_timer_funcs[] = {
 	[RUNNING_TIMER_QUANTUM] = thread_quantum_expire,
 	[RUNNING_TIMER_PREEMPT] = thread_preempt_expire,
+#if KPERF
 	[RUNNING_TIMER_KPERF] = kperf_timer_expire,
+#endif /* KPERF */
 	[RUNNING_TIMER_PERFCONTROL] = perfcontrol_timer_expire,
 };
 static_assert(sizeof(running_timer_funcs) / sizeof(running_timer_funcs[0])

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #include <IOKit/system.h>
 #include <IOKit/IOService.h>
@@ -4826,7 +4827,9 @@ IOServicePH::systemPowerChange(uint8_t newState,
 	case kIOServiceSystemStateOffPhase2:
 
 		if (fSystemState == kIOServiceSystemStateAOT) {
+#if NETWORKING
 			IOPMNetworkStackWillSleepFromAOT();
+#endif /* NETWORKING */
 		}
 
 		lock();
@@ -5396,7 +5399,6 @@ IOService::publishHiddenMedia(IOService * parent)
 	bool                wasHiding;
 
 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
-	assert(iomediaClass);
 
 	LOCKWRITENOTIFY();
 	wasHiding = gIOServiceHideIOMedia;
@@ -5407,7 +5409,8 @@ IOService::publishHiddenMedia(IOService * parent)
 
 	FindRootMediaContext ctx = { .services = NULL, .parent = parent };
 
-	if (wasHiding) {
+	/* iomediaClass is NULL without the storage family. */
+	if (wasHiding && iomediaClass) {
 		iomediaClass->applyToInstances(publishHiddenMediaApplier, &ctx);
 	}
 	if (ctx.services) {
@@ -5445,11 +5448,14 @@ IOService::publishHiddenMedia(IOService * parent)
 void
 IOService::setRootMedia(IOService * root)
 {
-	const OSMetaClass * ioblockstoragedriverClass;
+	const OSMetaClass * ioblockstoragedriverClass = NULL;
 	bool unhide;
 
-	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
-	assert(ioblockstoragedriverClass);
+	/* Memory disks have no IOKit storage service or storage-family classes. */
+	if (root) {
+		ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
+		assert(ioblockstoragedriverClass);
+	}
 
 	while (root) {
 		if (root->metaCast(ioblockstoragedriverClass)) {

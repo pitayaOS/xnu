@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -58,6 +59,10 @@
 #include <pexpert/arm/consistent_debug.h>
 #include <pexpert/device_tree.h>
 #include <arm64/proc_reg.h>
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <arm64/arm64e_compat.h>
+extern void bcm2712_ssbs_cpu_init(void);
+#endif
 #include <arm/pmap.h>
 #include <arm/caches_internal.h>
 #include <arm/cpu_internal.h>
@@ -188,9 +193,9 @@ SECURITY_READ_ONLY_LATE(bool) serial_console_enabled = false;
 static SECURITY_READ_ONLY_LATE(bool) enable_sme = true;
 #endif
 
-#if APPLEVIRTUALPLATFORM
+#if APPLEVIRTUALPLATFORM || defined(ARM64_BOARD_CONFIG_BCM)
 SECURITY_READ_ONLY_LATE(vm_offset_t) reset_vector_vaddr = 0;
-#endif /* APPLEVIRTUALPLATFORM */
+#endif /* APPLEVIRTUALPLATFORM || ARM64_BOARD_CONFIG_BCM */
 
 /*
  * Forward definition
@@ -264,6 +269,9 @@ arm_slide_rebase_and_sign_image(void)
 		kernel_collection_slide((struct mach_header_64 *)kc_mh, collection_base_pointers);
 
 		PE_set_kc_header(KCKindPrimary, kc_mh, slide);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		arm64e_compat_kexts(kc_mh, slide);
+#endif
 
 		/*
 		 * iBoot doesn't slide load command vmaddrs in an MH_FILESET kernel
@@ -364,9 +372,9 @@ arm_init(
 	const_boot_args = *args;
 	BootArgs = args = &const_boot_args;
 
-#if APPLEVIRTUALPLATFORM
+#if APPLEVIRTUALPLATFORM || defined(ARM64_BOARD_CONFIG_BCM)
 	reset_vector_vaddr = (vm_offset_t) &LowResetVectorBase;
-#endif /* APPLEVIRTUALPLATFORM */
+#endif /* APPLEVIRTUALPLATFORM || ARM64_BOARD_CONFIG_BCM */
 
 	cpu_data_init(&BootCpuData);
 #if defined(HAS_APPLE_PAC)
@@ -425,6 +433,9 @@ arm_init(
 		/*
 		 * Select the advertised kernel page size.
 		 */
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		PAGE_SHIFT_CONST = ARM_PGSHIFT;
+#else
 		if (args->memSize > 1ULL * 1024 * 1024 * 1024) {
 			/*
 			 * arm64 device with > 1GB of RAM:
@@ -439,6 +450,7 @@ arm_init(
 			 */
 			PAGE_SHIFT_CONST = ARM_PGSHIFT;
 		}
+#endif
 
 		/* 32-bit apps always see 16KB page size */
 		page_shift_user32 = PAGE_MAX_SHIFT;
@@ -635,6 +647,11 @@ arm_init(
 #endif
 #endif
 
+#if defined(BCM2712)
+	/* start_cpu reads these globals before enabling its MMU and data cache. */
+	flush_dcache((vm_offset_t)&const_boot_args, sizeof(const_boot_args), FALSE);
+	flush_dcache((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep), FALSE);
+#endif
 	cpu_machine_idle_init(TRUE);
 
 	PE_init_platform(TRUE, &BootCpuData);
@@ -847,6 +864,9 @@ arm_init_idle_cpu(
 {
 #if __ARM_PAN_AVAILABLE__
 	__builtin_arm_wsr("pan", 1);
+#endif
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	bcm2712_ssbs_cpu_init();
 #endif
 
 	machine_set_current_thread(cpu_data_ptr->cpu_active_thread);

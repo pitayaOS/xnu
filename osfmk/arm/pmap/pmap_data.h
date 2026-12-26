@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /**
  * This header file is used to store the types, prototypes, and inline functions
  * that define some of the most important data structures used in the pmap. This
@@ -74,7 +75,15 @@ extern pmap_paddr_t vm_first_phys, vm_last_phys;
 static inline bool
 pa_valid(pmap_paddr_t pa)
 {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* The tables also cover the hole between the two ranges, which the firmware owns. */
+	if (__probable(pa >= gPhysBase)) {
+		return pa < vm_last_phys;
+	}
+	return (pa - gLowPhysBase) < gLowPhysSize;
+#else
 	return (pa >= vm_first_phys) && (pa < vm_last_phys);
+#endif
 }
 
 /**

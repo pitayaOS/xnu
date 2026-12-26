@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 /*
  * The main orchestrator for kernel (and co-processor) coredumps. Here's a very simplistic view of
@@ -459,6 +460,13 @@ kernel_pmap_present_mapping(uint64_t vaddr, uint64_t * pvincr, uintptr_t * pvphy
 		ppn = 0;
 		vincr = (avail_end - avail_start);
 	} else
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (gLowPhysSize != 0 && vaddr == phystokv(gLowPhysBase)) {
+		/* the second piece of the physical memory map */
+		ppn = 0;
+		vincr = gLowPhysSize;
+	} else
+#endif
 #endif /* defined(__arm64__) */
 	{
 		ppn = (pvphysaddr != NULL ?
@@ -529,7 +537,11 @@ pmap_traverse_present_mappings(pmap_t __unused pmap,
 			ppn = (ppnum_t)atop(avail_end);
 			while (!vm_page_queue_end(&pmap_object_store.memq, (vm_page_queue_entry_t)m)) {
 				/* Ignore pages that come from the static region and have already been dumped.*/
-				if (VM_PAGE_GET_PHYS_PAGE(m) >= atop(avail_start)) {
+				if (VM_PAGE_GET_PHYS_PAGE(m) >= atop(avail_start)
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+				    || (ptoa(VM_PAGE_GET_PHYS_PAGE(m)) - gLowPhysBase) < gLowPhysSize
+#endif
+				    ) {
 					ppn = VM_PAGE_GET_PHYS_PAGE(m);
 					break;
 				}

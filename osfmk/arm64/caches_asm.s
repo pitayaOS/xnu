@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <machine/asm.h>
 #include <arm64/proc_reg.h>
@@ -160,8 +161,10 @@ L_ipui_loop:
 	tst		x2, x10			// look for overflow
 	b.eq		3b
 	bic		x2, x2, x10		// clear set overflow
+	cbz		w11, 6f		// one way: the increment 1 << 32 is 0 in w11
 	adds		w2, w2, w11		// increment way
 	b.cc		2b			// loop
+6:
 	dsb		sy			// ensure completion of prior level maintenance
 4:
 	add		x1, x1, #1

@@ -20,6 +20,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026, with changes by blacktop; see CREDITS.md. */
 
 /*
  * Shared region (... and comm page)
@@ -3302,10 +3303,10 @@ vm_shared_region_slide_page_v3(
 
 		bool isBind = (value & (1ULL << 62)) != 0;
 		if (isBind) {
-#if CONFIG_SPTM
+#if CONFIG_SPTM && __has_feature(ptrauth_calls)
 			pmap_batch_sign_user_ptr(NULL, NULL, 0, 0, 0);
 			assert(preemption_enabled());
-#endif /* CONFIG_SPTM */
+#endif /* CONFIG_SPTM && __has_feature(ptrauth_calls) */
 			return KERN_FAILURE;
 		}
 
@@ -3345,6 +3346,8 @@ vm_shared_region_slide_page_v3(
 			} else {
 				memcpy(rebaseLocation, &value, sizeof(value));
 			}
+#else /* __has_feature(ptrauth_calls) */
+			memcpy(rebaseLocation, &value, sizeof(value));
 #endif /* __has_feature(ptrauth_calls) */
 		} else {
 			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
@@ -3359,11 +3362,11 @@ vm_shared_region_slide_page_v3(
 		}
 	} while (delta != 0);
 
-#if CONFIG_SPTM
+#if CONFIG_SPTM && __has_feature(ptrauth_calls)
 	/* Sign the leftovers if there's any. */
 	pmap_batch_sign_user_ptr(NULL, NULL, 0, 0, 0);
 	assert(preemption_enabled());
-#endif /* CONFIG_SPTM */
+#endif /* CONFIG_SPTM && __has_feature(ptrauth_calls) */
 
 	return KERN_SUCCESS;
 }
@@ -3564,6 +3567,8 @@ vm_shared_region_slide_page_v5(
 			} else {
 				memcpy(rebaseLocation, &value, sizeof(value));
 			}
+#else /* __has_feature(ptrauth_calls) */
+			memcpy(rebaseLocation, &value, sizeof(value));
 #endif /* __has_feature(ptrauth_calls) */
 		} else {
 			// the value already has the correct low bits, so just add in the high8 if it exists
@@ -3572,11 +3577,11 @@ vm_shared_region_slide_page_v5(
 		}
 	} while (delta != 0);
 
-#if CONFIG_SPTM
+#if CONFIG_SPTM && __has_feature(ptrauth_calls)
 	/* Sign the leftovers if there's any. */
 	pmap_batch_sign_user_ptr(NULL, NULL, 0, 0, 0);
 	assert(preemption_enabled());
-#endif /* CONFIG_SPTM */
+#endif /* CONFIG_SPTM && __has_feature(ptrauth_calls) */
 
 	return KERN_SUCCESS;
 }

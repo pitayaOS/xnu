@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md.
 bsd/dev/arm64/conf.c		standard
 bsd/dev/arm/cons.c		standard
 bsd/dev/arm/km.c		standard
@@ -23,3 +24,5 @@ bsd/dev/arm64/disassembler.c	optional config_dtrace
 bsd/dev/arm64/sdt_arm.c		optional config_dtrace
 
 bsd/kern/bsd_stubs.c		standard
+
+bsd/dev/arm/bcm2711_irq_test.c		standard

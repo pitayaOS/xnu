@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifdef __x86_64__
 #include <i386/mp.h>
@@ -130,7 +131,7 @@ SECURITY_READ_ONLY_EARLY(struct console_ops) cons_ops[] = {
 
 SECURITY_READ_ONLY_EARLY(uint32_t) nconsops = (sizeof cons_ops / sizeof cons_ops[0]);
 
-#if __x86_64__
+#if __x86_64__ || defined(ARM64_BOARD_CONFIG_BCM2712)   /* a display driver may change it after boot */
 uint32_t cons_ops_index = VC_CONS_OPS;
 #else
 SECURITY_READ_ONLY_LATE(uint32_t) cons_ops_index = VC_CONS_OPS;
@@ -236,6 +237,10 @@ get_cons_ops_index(void)
 
 	return idx;
 }
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+static TUNABLE(bool, console_vc_mirror, "vcmirror", true);
+extern struct vc_info vinfo;     /* video_console.c */
+#endif
 
 /**
  * Helper function for outputting a character to the underlying console
@@ -261,6 +266,18 @@ _cnputc(char c, bool poll)
 	}
 
 	cons_ops[idx].putc(c, poll);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * Mirror the serial console on the display (vcmirror=0: off). Drawing is done in software,
+	 * is slow and happens with the console locks held.
+	 *
+	 * Without a display the console has 0 columns and gc_clear_line() loops to 0 - 1 with the
+	 * lock held.
+	 */
+	if (idx != VC_CONS_OPS && console_vc_mirror && vinfo.v_depth != 0 && vinfo.v_columns != 0 && vinfo.v_rows != 0) {
+		cons_ops[VC_CONS_OPS].putc(c, poll);
+	}
+#endif
 }
 
 /**
@@ -478,6 +495,24 @@ console_ring_try_empty(bool fail_fast)
 		}
 	} while (nchars_out > 0);
 }
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+/*
+ * Sends what is left in the ring: console_ring_try_empty() stops after MAX_TOTAL_FLUSH_SIZE
+ * characters, and a writer with preemption disabled sends none. Returns true if some is still left.
+ */
+bool
+console_send_rest(void)
+{
+	if (console_suspended || !is_console_initialized() || kernel_debugger_entry_count > 0) {
+		return false;
+	}
+	if (os_atomic_load(&console_ring.used, relaxed) > 0) {
+		console_ring_try_empty(false);
+	}
+	return os_atomic_load(&console_ring.used, relaxed) > 0;
+}
+#endif
 
 /**
  * Notify the console subystem that all following console writes should skip

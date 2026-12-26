@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*-
  * Copyright (c) 1982, 1986, 1989, 1993
@@ -5442,6 +5443,12 @@ SYSCTL_PROC(_machdep, OID_AUTO, user_idle_level,
     0, 0,
     timer_user_idle_level, "I", "User idle level heuristic, 0-128");
 
+/* osfmk/console/serial_general.c */
+extern int cn_mute;
+SYSCTL_INT(_kern, OID_AUTO, consmute,
+    CTLFLAG_KERN | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &cn_mute, 0, "State of the console muting");
+
 #if DEVELOPMENT || DEBUG
 /*
  * Basic console mode for games; used for development purposes only.
@@ -5672,7 +5679,7 @@ sysctl_simultaneous_panic_test SYSCTL_HANDLER_ARGS
 	}
 }
 
-#if __arm64__ && (DEVELOPMENT || DEBUG)
+#if __arm64__ && (DEVELOPMENT || DEBUG) && CONFIG_XNUPOST
 #if CONFIG_SPTM
 extern void __attribute__((noreturn)) sptm_vs_xnu_panic_test(void);
 extern void __attribute__((noreturn)) xnu_vs_sptm_panic_test(void);
@@ -5716,7 +5723,7 @@ sysctl_panic_test SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_debug, OID_AUTO, panic_test, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_MASKED, 0, 0, sysctl_panic_test, "I", "panic test");
-#endif /* __arm64__ && (DEVELOPMENT || DEBUG) */
+#endif /* __arm64__ && (DEVELOPMENT || DEBUG) && CONFIG_XNUPOST */
 
 extern unsigned int panic_test_failure_mode;
 SYSCTL_INT(_debug, OID_AUTO, xnu_panic_failure_mode, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &panic_test_failure_mode, 0, "panic/debugger test failure mode");
@@ -7150,3 +7157,16 @@ SCALABLE_COUNTER_DEFINE(mach_eventlink_handoff_success_count);
 SYSCTL_SCALABLE_COUNTER(_kern, mach_eventlink_handoff_success_count,
     mach_eventlink_handoff_success_count, "Number of successful handoffs");
 #endif /* DEBUG || DEVELOPMENT*/
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <arm64/bcm2712_entropy.h>
+static int
+sysctl_bcm2712_entropy_batches(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
+{
+    (void)arg1; (void)arg2;
+    uint64_t value = bcm2712_entropy_batches();
+    return sysctl_handle_quad(oidp, &value, 0, req);
+}
+SYSCTL_PROC(_kern, OID_AUTO, bcm2712_entropy_batches, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED,
+    NULL, 0, sysctl_bcm2712_entropy_batches, "Q", "Healthy RNG200 batches supplied for kernel PRNG reseeding");
+#endif

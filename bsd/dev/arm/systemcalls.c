@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2000-2022 Apple Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <kern/bits.h>
 #include <kern/task.h>
@@ -86,6 +87,12 @@ extern int mach_trap_count;
  *
  * Outputs:	none
  */
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+static TUNABLE(int, systrace_pid, "systrace", 0);
+static TUNABLE(int, systrace_errors, "systrace_errors", 0);
+static TUNABLE_STR(systrace_name, MAXCOMLEN + 1, "systrace_name", "");
+#endif
+
 void
 unix_syscall(
 	struct arm_saved_state * state,
@@ -180,6 +187,26 @@ unix_syscall(
 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * systrace=<pid>, systrace_name=<program>: log its system calls, with the strings that the
+	 * first two arguments point to. systrace_errors=1: failed calls only.
+	 */
+	if (__improbable((systrace_pid != 0 || systrace_name[0] != 0) && (pid == systrace_pid || (systrace_name[0] != 0 &&
+	    strncmp(proc->p_comm, systrace_name, MAXCOMLEN) == 0)) && (error != 0 || !systrace_errors))) {
+		char text[2][96] = {"", ""};
+		for (int k = 0; k < 2; k++) {
+			size_t length;
+			if (uthread->uu_arg[k] > 0x100000000ULL && (copyinstr(uthread->uu_arg[k], text[k], sizeof(text[k]), &length) != 0 ||
+			    text[k][0] < ' ' || text[k][0] > '~' || text[k][1] < ' ')) {
+				text[k][0] = 0;
+			}
+			text[k][95] = 0;
+		}
+		printf("[sys %d] %d(0x%llx '%s', 0x%llx '%s', 0x%llx, 0x%llx) = %d, error %d\n", pid, code, (uint64_t)uthread->uu_arg[0], text[0],
+		    (uint64_t)uthread->uu_arg[1], text[1], (uint64_t)uthread->uu_arg[2], (uint64_t)uthread->uu_arg[3], uthread->uu_rval[0], error);
+	}
+#endif
 
 #if CONFIG_MACF
 skip_syscall:

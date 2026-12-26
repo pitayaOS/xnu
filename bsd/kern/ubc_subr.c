@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	File:	ubc_subr.c
  *	Author:	Umesh Vaishampayan [umeshv@apple.com]
@@ -2006,6 +2007,13 @@ ubc_map(vnode_t vp, int flags)
 		SET(uip->ui_flags, UI_MAPBUSY);
 		vnode_unlock(vp);
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if (flags & PROT_WRITE) {
+			/* A writable mapping can outlive the open file and its v_writecount. */
+			extern void arm64e_compat_written(memory_object_control_t file, bool ever);     /* osfmk/arm64/arm64e_compat.h */
+			arm64e_compat_written(uip->ui_control, true);
+		}
+#endif
 		error = VNOP_MMAP(vp, flags, vfs_context_current());
 
 		/*
@@ -3088,6 +3096,14 @@ static atomic_uint_fast32_t cs_blob_count_peak = 0;
 
 SYSCTL_UINT(_vm, OID_AUTO, cs_blob_count, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_blob_count, 0, "Current number of code signature blobs");
 SYSCTL_ULONG(_vm, OID_AUTO, cs_blob_size, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_blob_size, "Current size of all code signature blobs");
+
+/* pieces of 4 or 16 KB; ticks of mach_absolute_time(), interruptions included */
+static uint64_t cs_hash_pieces, cs_hash_bytes, cs_hash_ticks;
+extern unsigned long cs_validate_page_bad_hash;
+SYSCTL_QUAD(_vm, OID_AUTO, cs_hash_pieces, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_hash_pieces, "Pieces of code hashed");
+SYSCTL_QUAD(_vm, OID_AUTO, cs_hash_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_hash_bytes, "Bytes of code hashed");
+SYSCTL_QUAD(_vm, OID_AUTO, cs_hash_ticks, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_hash_ticks, "Ticks spent on it");
+SYSCTL_ULONG(_vm, OID_AUTO, cs_hash_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_validate_page_bad_hash, "Pieces whose hash was another one than signed");
 SYSCTL_UINT(_vm, OID_AUTO, cs_blob_count_peak, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_blob_count_peak, 0, "Peak number of code signature blobs");
 SYSCTL_ULONG(_vm, OID_AUTO, cs_blob_size_peak, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_blob_size_peak, "Peak size of code signature blobs");
 SYSCTL_ULONG(_vm, OID_AUTO, cs_blob_size_max, CTLFLAG_RD | CTLFLAG_LOCKED, &cs_blob_size_max, "Size of biggest code signature blob");
@@ -4431,6 +4447,11 @@ static errno_t
 accelerate_entitlement_queries(
 	struct cs_blob *cs_blob)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return cs_blob->csb_entitlements == NULL ? 0 : EPERM;
+	}
+#endif
 	kern_return_t ret = KERN_NOT_SUPPORTED;
 
 #if CODE_SIGNING_MONITOR
@@ -4874,6 +4895,19 @@ ubc_cs_blob_add(
 		printf("validation of code signature failed through MACF policy: %d\n", error);
 		goto out;
 	}
+
+#if CONFIG_NO_AMFI && defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * The flags that AMFI's hook would set, taken from the signature without a trust cache.
+	 * Without CS_SIGNED every exec waits for taskgated, which cannot start either.
+	 */
+	if (amfi == NULL) {
+		cs_flags |= CS_SIGNED;
+		if (tmp_blob.csb_cd != NULL && tmp_blob.csb_cd->platform != 0) {
+			cs_flags |= CS_PLATFORM_BINARY;
+		}
+	}
+#endif
 
 #if HAS_APPLE_PAC
 	signed_entitlements = ptrauth_sign_unauthenticated(
@@ -5941,6 +5975,7 @@ cs_validate_hash(
 			*tainted |= CS_VALIDATE_NX;
 		}
 
+		const uint64_t hash_begun = mach_absolute_time();
 		hashtype->cs_init(&mdctx);
 
 		if (blob->csb_hash_firstlevel_pageshift) {
@@ -5964,6 +5999,9 @@ cs_validate_hash(
 			hashtype->cs_update(&mdctx, data, size);
 		}
 		hashtype->cs_final(actual_hash, &mdctx);
+		os_atomic_add(&cs_hash_ticks, mach_absolute_time() - hash_begun, relaxed);
+		os_atomic_add(&cs_hash_bytes, size, relaxed);
+		os_atomic_inc(&cs_hash_pieces, relaxed);
 
 		asha1 = (const uint32_t *) actual_hash;
 		esha1 = (const uint32_t *) expected_hash;

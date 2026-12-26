@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995, 1997 Apple Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1989, 1991, 1993
@@ -1646,6 +1647,22 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 	struct uthread *ut;
 	int error = 0;
 	bool proc_exiting = false;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern int bcm2712_proclog;
+	if (bcm2712_proclog) {
+		printf("[exit] %d %s status 0x%x reason %d/0x%llx\n", proc_getpid(p), p->p_name, rv,
+		    exit_reason != OS_REASON_NULL ? (int)exit_reason->osr_namespace : 0,
+		    exit_reason != OS_REASON_NULL ? (uint64_t)exit_reason->osr_code : 0);
+		if (rv != 0 && get_threadtask(current_thread()) == proc_task(p)) {
+			extern void bcm2712_exit_stack(int, const char *);
+			bcm2712_exit_stack(proc_getpid(p), p->p_name);
+		}
+		const char *why = exit_reason != OS_REASON_NULL ? exit_reason_get_string_desc(exit_reason) : NULL;
+		if (why != NULL && rv != 0) {
+			printf("[why] %d %s: %s\n", proc_getpid(p), p->p_name, why);
+		}
+	}
+#endif
 
 #if DEVELOPMENT || DEBUG
 	/*

@@ -19,6 +19,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <os/atomic_private.h>
 #include <os/overflow.h>
@@ -1078,6 +1079,11 @@ query_trust_cache(
 		printf("unable to query trust caches: no cdhash provided\n");
 		return KERN_INVALID_ARGUMENT;
 	}
+
+#if !CONFIG_IMG4
+	/* The runtime and its lock are not set up without CONFIG_IMG4. */
+	return KERN_NOT_FOUND;
+#endif
 
 #if CONFIG_SPTM
 	ret = txm_query_trust_cache(query_type, cdhash, query_token);

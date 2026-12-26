@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1982, 1989, 1993
  *	The Regents of the University of California.  All rights reserved.
@@ -204,7 +205,7 @@ ether_inet_input(ifnet_t ifp, protocol_family_t protocol_family,
 			 */
 			if (__improbable((m->m_flags & M_BCAST) == 0 && (is_cache_valid == false ||
 			    memcmp(eh->ether_shost, cached_shost, ETHER_ADDR_LEN) != 0))) {
-				memcpy(eh->ether_shost, cached_shost, ETHER_ADDR_LEN);
+				memcpy(cached_shost, eh->ether_shost, ETHER_ADDR_LEN);
 				is_cache_valid = true;
 
 				arp_llreach_set_reachable(mifp, eh->ether_shost,

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	Copyright (C) 1992, NeXT, Inc.
  *
@@ -116,6 +117,7 @@ typedef struct _load_result {
 	mach_vm_address_t       dynlinker_ro_vm_end;
 	int                     dynlinker_fd;
 	struct fileproc*        dynlinker_fp;
+	uint64_t                dyld_text, dyld_text_end;       /* file offsets of dyld's __text; set only for dyld */
 } load_result_t;
 
 struct image_params;

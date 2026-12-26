@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*-
  * Copyright (c) 1986, 1988, 1991, 1993
@@ -324,6 +325,8 @@ tablefull(const char *tab)
 	log(LOG_ERR, "%s: table is full\n", tab);
 }
 
+extern int cn_mute;     /* kern.consmute, osfmk/console/serial_general.c */
+
 /*
  * Print a character on console or users terminal.
  * If destination is console then the last MSGBUFS characters
@@ -391,7 +394,7 @@ putchar(int c, void *arg)
 	if ((pca->flags & TOLOGLOCKED) && c != '\0' && c != '\r' && c != 0177) {
 		log_putc_locked(msgbufp, (char)c);
 	}
-	if ((pca->flags & TOCONS) && constty == NULL && c != '\0') {
+	if ((pca->flags & TOCONS) && constty == NULL && c != '\0' && (!cn_mute || debugger_panic_str)) {
 		console_write_char((char)c);
 	}
 	if (pca->flags & TOSTR) {

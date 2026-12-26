@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed by blacktop, 2025-2026, for builds outside Apple; see CREDITS.md. */
 
 #ifndef _PEXPERT_ARM64_VMAPPLE_H
 #define _PEXPERT_ARM64_VMAPPLE_H
@@ -53,6 +54,8 @@
 
 
 #include <pexpert/arm64/apple_arm64_common.h>
+#undef  BTI_ENFORCED
+#define BTI_ENFORCED 0
 #undef  __ARM64_PMAP_SUBPAGE_L1__
 #undef  __ARM64_PMAP_KERN_SUBPAGE_L1__
 

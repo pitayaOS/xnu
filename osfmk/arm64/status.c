@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <debug.h>
 #include <mach/mach_types.h>
 #include <mach/kern_return.h>
@@ -91,6 +92,13 @@ unsigned int _MachineStateCount[THREAD_STATE_FLAVORS] = {
 extern zone_t ads_zone;
 
 #if __arm64__
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern uint32_t bcm2712_ssbs;     /* PSR64_SSBS_64 or 0: machine_routines_bcm2712.c */
+#define PSR64_USER64_INITIAL    (PSR64_USER64_DEFAULT | bcm2712_ssbs)
+#else
+#define PSR64_USER64_INITIAL    PSR64_USER64_DEFAULT
+#endif
+
 /*
  * Copy values from saved_state to ts64.
  */
@@ -2087,7 +2095,7 @@ machine_thread_state_initialize(thread_t thread)
 		} else {
 			context->ns.ns_32.fpcr = FPCR_DEFAULT_32;
 		}
-		context->ss.ss_64.cpsr = PSR64_USER64_DEFAULT;
+		context->ss.ss_64.cpsr = PSR64_USER64_INITIAL;
 	}
 
 	thread->machine.DebugData = NULL;
@@ -2736,7 +2744,7 @@ thread_set_wq_state64(thread_t       thread,
 	 * like sp.
 	 */
 	thread_state64_to_saved_state(state, saved_state);
-	set_user_saved_state_cpsr(saved_state, PSR64_USER64_DEFAULT);
+	set_user_saved_state_cpsr(saved_state, PSR64_USER64_INITIAL);
 
 	if (curth != thread) {
 		thread_unlock(thread);

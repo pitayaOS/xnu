@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -515,6 +516,14 @@ do_cacheid(void)
 		cpuid_cache_info_p->c_inner_cache_size = cpuid_cache_info_p->c_dsize;
 		cpuid_cache_info_p->c_bulksize_op = cpuid_cache_info_p->c_dsize;
 	}
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	/*
+	 * Set/way operations reach only this core's own L1 and L2, not the other cores' caches and
+	 * not the shared L3.
+	 */
+	cpuid_cache_info_p->c_bulksize_op = 0;
+#endif
 
 	if (cpuid_cache_info_p->c_unified == 0) {
 		machine_write_csselr(CSSELR_L1, CSSELR_INSTR);

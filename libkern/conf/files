@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 # options
 
 OPTIONS/libkerncpp					optional libkerncpp
@@ -7,6 +8,7 @@ OPTIONS/hibernation					optional hibernation
 OPTIONS/iotracking					optional iotracking
 OPTIONS/networking					optional networking
 OPTIONS/crypto						optional crypto
+OPTIONS/config_crypto_bearssl			optional config_crypto_bearssl
 OPTIONS/zlib						optional zlib
 OPTIONS/zlibc						optional zlibc
 
@@ -92,15 +94,24 @@ libkern/zlib/uncompr.c                                  optional zlibc
 libkern/zlib/zutil.c                                    optional zlibc
 
 libkern/crypto/register_crypto.c		optional crypto
-libkern/crypto/corecrypto_sha2.c		standard
+libkern/crypto/register_crypto.c		optional config_crypto_bearssl
+libkern/crypto/corecrypto_sha2.c		optional not config_crypto_bearssl
 libkern/crypto/corecrypto_sha1.c		optional crypto
+libkern/crypto/corecrypto_sha1.c		optional config_crypto_bearssl
+libkern/crypto/bearssl_digest.c		optional config_crypto_bearssl
+libkern/crypto/bearssl_rand.c		optional config_crypto_bearssl
 libkern/crypto/corecrypto_md5.c			optional crypto
 libkern/crypto/corecrypto_des.c			optional crypto
+libkern/crypto/corecrypto_des.c		optional config_crypto_bearssl
 libkern/crypto/corecrypto_aes.c			optional crypto
+libkern/crypto/corecrypto_aes.c		optional config_crypto_bearssl
 libkern/crypto/corecrypto_aesxts.c		optional crypto
+libkern/crypto/corecrypto_aesxts.c		optional config_crypto_bearssl
 libkern/crypto/corecrypto_rand.c		optional crypto
 libkern/crypto/corecrypto_rsa.c		    optional crypto
+libkern/crypto/corecrypto_rsa.c		optional config_crypto_bearssl
 libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+libkern/crypto/corecrypto_chacha20poly1305.c		optional config_crypto_bearssl
 
 libkern/coretrust/coretrust.c   standard
 

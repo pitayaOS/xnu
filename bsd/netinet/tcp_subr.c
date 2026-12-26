@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1982, 1986, 1988, 1990, 1993, 1995
  *	The Regents of the University of California.  All rights reserved.
@@ -3096,6 +3097,7 @@ tcp_drop_syn_sent(struct inpcb *inp, int errno)
 uint32_t
 tcp_get_effective_mtu(struct rtentry *rt, uint32_t current_mtu)
 {
+#if IPSEC
 	ifnet_t ifp = NULL;
 	ifnet_t delegated_ifp = NULL;
 	ifnet_t outgoing_ifp = NULL;
@@ -3136,6 +3138,10 @@ tcp_get_effective_mtu(struct rtentry *rt, uint32_t current_mtu)
 	}
 
 	return min_mtu;
+#else
+	(void)rt;
+	return current_mtu;
+#endif
 }
 
 /*

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /**
  * This header file stores the types, and prototypes used strictly by the pmap
  * itself. The public pmap API exported to the rest of the kernel should be
@@ -148,6 +149,7 @@ extern void pmap_set_ptov_ap(unsigned int, unsigned int, boolean_t);
 extern pmap_t current_pmap(void);
 extern void pmap_tt_ledger_credit(pmap_t, vm_size_t, bool);
 extern void pmap_tt_ledger_debit(pmap_t, vm_size_t, bool);
+extern void pmap_mark_page_for_cache_flush(pmap_paddr_t);
 
 extern void write_pte(pt_entry_t *, pt_entry_t);
 

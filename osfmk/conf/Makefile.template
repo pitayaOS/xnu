@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 #
 # Mach Operating System
 # Copyright (c) 1986 Carnegie-Mellon University
@@ -127,6 +128,7 @@ ccdrbg.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
 ccgcm.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
 ccmode_gcm_gf_mult.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
 ccmode_gcm_mult_h.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
+bearssl_prng.o_INCFLAGS += -I$(BEARSSL_INCDIR) -I${SRCROOT}/libkern/crypto
 
 #
 # Enforce semantic types

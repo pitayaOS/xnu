@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 /*	$FreeBSD: src/sys/netinet6/esp.h,v 1.2.2.2 2001/07/03 11:01:49 ume Exp $	*/
 /*	$KAME: esp.h,v 1.16 2000/10/18 21:28:00 itojun Exp $	*/
@@ -157,6 +158,7 @@ extern int esp_max_ivlen(void);
 extern int esp4_output(struct mbuf *, struct secasvar *);
 extern void esp4_input(struct mbuf *, int off);
 extern struct mbuf *esp4_input_extended(struct mbuf *, int off, ifnet_t interface);
+struct ipsecrequest;
 extern size_t esp_hdrsiz(struct ipsecrequest *);
 extern int esp_kpipe_output(struct secasvar *, kern_packet_t, kern_packet_t);
 extern int esp_kpipe_input(ifnet_t, kern_packet_t, kern_packet_t);

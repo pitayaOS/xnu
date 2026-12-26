@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 /*	$FreeBSD: src/sys/netinet6/udp6_usrreq.c,v 1.6.2.6 2001/07/29 19:32:40 ume Exp $	*/
 /*	$KAME: udp6_usrreq.c,v 1.27 2001/05/21 05:45:10 jinmei Exp $	*/
@@ -384,9 +385,9 @@ udp6_input(struct mbuf **mp, int *offp, int proto)
 		lck_rw_lock_shared(&pcbinfo->ipi_lock);
 
 		LIST_FOREACH(in6p, &udb, inp_list) {
-#if IPSEC
+#if IPSEC || NECP
 			int skipit;
-#endif /* IPSEC */
+#endif
 
 			if ((in6p->inp_vflag & INP_IPV6) == 0) {
 				continue;

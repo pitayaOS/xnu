@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 /*
  * Kernel Control domain - allows control connections to
@@ -2264,7 +2265,7 @@ kctl_pcblist SYSCTL_HANDLER_ARGS
         n = kctlstat.kcs_pcbcount;
 
         if (req->oldptr == USER_ADDR_NULL) {
-                req->oldidx = (size_t)(n + n / 8) * item_size;
+                req->oldidx = (size_t)(n + n / 8) * item_size + 2 * sizeof(xsg);
                 goto done;
 	}
         if (req->newptr != USER_ADDR_NULL) {

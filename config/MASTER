@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 #
 # Mach Operating System
 # Copyright (c) 1986 Carnegie-Mellon University
@@ -77,6 +78,7 @@ options		SYSV_SEM	# SVID semaphores		# <sysv_sem>
 options		SYSV_MSG	# SVID messages			# <sysv_msg>
 options		SYSV_SHM	# SVID shared mem		# <sysv_shm>
 options		PSYNCH		# pthread synch			# <psynch>
+options		CONFIG_PTHREAD_STATIC	# statically linked pthread component	# <config_pthread_static>
 options		FLOW_DIVERT								# <flow_divert>
 options		NECP									# <necp>
 options		CONTENT_FILTER	#						# <content_filter>
@@ -96,7 +98,7 @@ options     SECURE_KERNEL       # <secure_kernel>
 #
 #	4.4 general kernel
 #
-options		SOCKETS		# socket support		# <inet>
+options		SOCKETS		# socket support		# <inet,sockets>
 options 	DIAGNOSTIC	# diagnostics			# <diagnostic>
 options		PROFILE		# kernel profiling		# <profile>
 options		SENDFILE	# sendfile					# <sendfile>
@@ -132,6 +134,8 @@ options		CONFIG_IMGSRC_ACCESS # source of imageboot dmg	# <config_imgsrc_access>
 options		CONFIG_TRIGGERS	# trigger vnodes		# <config_triggers>
 options		CONFIG_EXT_RESOLVER # e.g. memberd		# <config_ext_resolver>
 options		CONFIG_SEARCHFS	# searchfs syscall support	# <config_searchfs>
+options         CONFIG_NO_AMFI # no AMFI entitlement provider; deny queries # <config_no_amfi>
+options         CONFIG_HFS_STATIC # built-in HFS component # <config_hfs_static>
 options		CONFIG_MNT_SUID # allow suid binaries  # <config_mnt_suid>
 options		CONFIG_MNT_ROOTSNAP # allow rooting from snapshot # <config_mnt_rootsnap>
 options 	CONFIG_ROSV_STARTUP # allow read-only system volume startup # <config_rosv_startup>
@@ -170,6 +174,7 @@ pseudo-device   stf 	1 				# <stf>
 
 options			CRYPTO				# <ipsec,crypto>
 options			CRYPTO_SHA2			# <crypto_sha2>
+options			CONFIG_CRYPTO_BEARSSL	# standalone digest and random provider # <config_crypto_bearssl>
 options			ENCRYPTED_SWAP			# <encrypted_swap>
 
 options			CONFIG_IMG4			# <config_img4>
@@ -330,7 +335,8 @@ options   CONFIG_PMAP_PPL			# <config_pmap_ppl>
 
 options   NOS_ARM_ASM			# <nos_arm_asm>
 options   NOS_ARM_PMAP			# <nos_arm_pmap>
-
+options   BCM2711_ARM           # <bcm2711_arm>
+options   BCM2712_ARM           # <bcm2712_arm>
 # support dynamic signing of code
 #
 options		CONFIG_DYNAMIC_CODE_SIGNING	# <dynamic_codesigning>

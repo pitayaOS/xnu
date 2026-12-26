@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #define IOKIT_ENABLE_SHARED_PTR
 
@@ -2102,9 +2103,11 @@ OSKext::initWithPrelinkedInfoDict(
 
 	scratchBool = OSDynamicCast(OSBoolean,
 	    getPropertyForHostArch(kOSBundleRequireExplicitLoadKey));
+#if !defined(ARM64_BOARD_CONFIG_BCM2712) /* kmutil sets OSBundleRequireExplicitLoad on every non-Apple kext */
 	if (scratchBool == kOSBooleanTrue) {
 		flags.requireExplicitLoad = 1;
 	}
+#endif
 
 	/* Create an OSData wrapper around the linked executable.
 	 */
@@ -2431,9 +2434,11 @@ OSKext::initWithCodelessInfo(OSDictionary * anInfoDict)
 
 	scratchBool = OSDynamicCast(OSBoolean,
 	    getPropertyForHostArch(kOSBundleRequireExplicitLoadKey));
+#if !defined(ARM64_BOARD_CONFIG_BCM2712) /* kmutil sets OSBundleRequireExplicitLoad on every non-Apple kext */
 	if (scratchBool == kOSBooleanTrue) {
 		flags.requireExplicitLoad = 1;
 	}
+#endif
 
 	/* Also get the executable's bundle-relative path if present.
 	 * Don't look for an arch-specific path property.

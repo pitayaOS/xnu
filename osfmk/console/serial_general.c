@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -37,7 +38,27 @@
 #include <types.h>
 #include <kern/thread.h>
 #include <console/serial_protos.h>
+#include <kern/debug.h>
 #include <libkern/section_keywords.h>
+#if defined(ARM64_BOARD_CONFIG_BCM)
+#include <pexpert/arm/protos.h>
+#include <os/atomic_private.h>
+static _Atomic uint64_t serial_keyboard_polls;
+static _Atomic bool serial_keyboard_started;
+static thread_t serial_keyboard_thread;
+
+void
+serial_keyboard_stats(uint64_t *polls, uint64_t *runtime_us)
+{
+	time_value_t user, system;
+	*polls = os_atomic_load(&serial_keyboard_polls, relaxed);
+	*runtime_us = 0;
+	if (serial_keyboard_thread != THREAD_NULL) {
+		thread_read_times(serial_keyboard_thread, &user, &system, NULL);
+		*runtime_us = (uint64_t)system.seconds * 1000000 + system.microseconds;
+	}
+}
+#endif
 
 extern void cons_cinput(char ch);               /* The BSD routine that gets characters */
 
@@ -58,13 +79,23 @@ serial_keyboard_init(void)
 		return;
 	}
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	/* called by kminit(), and again by the normal startup */
+	if (!os_atomic_cmpxchg(&serial_keyboard_started, false, true, relaxed)) {
+		return;
+	}
+#endif
 	kprintf("Serial keyboard started\n");
 	result = kernel_thread_start_priority((thread_continue_t)serial_keyboard_start, NULL, MAXPRI_KERNEL, &thread);
 	if (result != KERN_SUCCESS) {
 		panic("serial_keyboard_init");
 	}
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	serial_keyboard_thread = thread; /* reference kept for serial_keyboard_stats() */
+#else
 	thread_deallocate(thread);
+#endif
 }
 
 void
@@ -80,6 +111,9 @@ serial_keyboard_poll(void)
 {
 	int chr;
 	uint64_t next;
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	os_atomic_inc(&serial_keyboard_polls, relaxed);
+#endif
 
 	while (1) {
 		chr = _serial_getc(false); /* Get a character if there is one */
@@ -89,6 +123,13 @@ serial_keyboard_poll(void)
 		cons_cinput((char)chr); /* Buffer up the character */
 	}
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	clock_interval_to_deadline(console_send_rest() ? 1 : 200, NSEC_PER_MSEC, &next);
+	if (serial_rx_wait_prepare(next)) {
+		thread_block((thread_continue_t)serial_keyboard_poll);
+		__builtin_unreachable();
+	}
+#endif
 	clock_interval_to_deadline(16, 1000000, &next); /* Get time of pop */
 
 	assert_wait_deadline((event_t)serial_keyboard_poll, THREAD_UNINT, next); /* Show we are "waiting" */
@@ -140,6 +181,21 @@ switch_to_old_console(int old_console)
 	}
 }
 
+/*
+ * kern.consmute: if nonzero, kernel messages go to the log only. log() (osfmk/kern/debug.c) and
+ * putchar() (bsd/kern/subr_prf.c) do not pass through here and check cn_mute themselves. Writes to
+ * /dev/console and panic output are always shown.
+ */
+int cn_mute;
+
+static void
+console_printbuf_write(struct console_printbuf_state * info)
+{
+	if (!cn_mute || panic_active()) {
+		console_write(info->str, info->pos);
+	}
+}
+
 void
 console_printbuf_state_init(struct console_printbuf_state * data, int write_on_newline, int can_block)
 {
@@ -171,7 +227,7 @@ console_printbuf_putc(int ch, void * arg)
 		 */
 		if (serialmode & SERIALMODE_SYNCDRAIN) {
 			info->str[info->pos] = '\0';
-			console_write(info->str, info->pos);
+			console_printbuf_write(info);
 			info->pos            = 0;
 			info->str[info->pos] = (char)ch;
 			info->pos += 1;
@@ -181,7 +237,7 @@ console_printbuf_putc(int ch, void * arg)
 	info->str[info->pos] = '\0';
 	/* if newline, then try output to console */
 	if (ch == '\n' && info->flags & CONS_PB_WRITE_NEWLINE) {
-		console_write(info->str, info->pos);
+		console_printbuf_write(info);
 		info->pos            = 0;
 		info->str[info->pos] = '\0';
 	}
@@ -191,7 +247,7 @@ void
 console_printbuf_clear(struct console_printbuf_state * info)
 {
 	if (info->pos != 0) {
-		console_write(info->str, info->pos);
+		console_printbuf_write(info);
 	}
 	info->pos = 0;
 	info->str[info->pos] = '\0';

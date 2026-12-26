@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <mach_assert.h>
 #include <mach/vm_types.h>
@@ -377,7 +378,7 @@ bzero_phys_internal(addr64_t src, vm_size_t bytes, __unused int options)
 		case VM_WIMG_WCOMB:
 		case VM_WIMG_INNERWBACK:
 		case VM_WIMG_WTHRU:
-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
+#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(ARM64_BOARD_CONFIG_BCM2712)
 		case VM_WIMG_RT:
 #endif
 #if HAS_MTE
@@ -1092,14 +1093,6 @@ abort(void)
 	panic("Abort.");
 }
 
-
-#if !MACH_KDP
-void
-kdp_register_callout(kdp_callout_fn_t fn, void *arg)
-{
-#pragma unused(fn,arg)
-}
-#endif
 
 /*
  * Get a quick virtual mapping of a physical page and run a callback on that

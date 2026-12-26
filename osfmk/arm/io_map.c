@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -77,6 +78,14 @@ io_map(
 	vm_offset_t start;
 
 	phys_addr = trunc_page(phys_addr);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * lowmem=1: the range is ordinary RAM; a device writing there would silently corrupt data.
+	 */
+	if (__improbable(gLowPhysSize != 0 && phys_addr < gLowPhysBase + gLowPhysSize && phys_addr + alloc_size > gLowPhysBase)) {
+		panic("low memory: 0x%llx, %llu bytes, was to be mapped for a device, but it is macOS's own memory", (uint64_t)phys_addr, (uint64_t)alloc_size);
+	}
+#endif
 	if (startup_phase < STARTUP_SUB_KMEM) {
 		/*
 		 * VM is not initialized.  Grab memory.

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -1433,8 +1434,14 @@ panic_debugger_log(const char *string, ...)
  * and calling out to any other functions we have for collecting diagnostic info.
  */
 static void
+#if !MACH_KDP
+__dead2
+#endif
 debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned int subcode, void *state)
 {
+#if !MACH_KDP
+#pragma unused(exception, code, subcode, state)
+#endif /* !MACH_KDP */
 #if DEVELOPMENT || DEBUG
 	INJECT_NESTED_PANIC_IF_REQUESTED(PANIC_TEST_CASE_RECURPANIC_PRELOG);
 #endif
@@ -1448,10 +1455,12 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
 	 * we'll just spin in kdp_raise_exception.
 	 */
 	if (debugger_current_op == DBOP_DEBUGGER && halt_in_debugger) {
+#if MACH_KDP
 		kdp_raise_exception(exception, code, subcode, state);
 		if (debugger_safe_to_return && !debugger_is_panic) {
 			return;
 		}
+#endif /* MACH_KDP */
 	}
 
 #ifdef CONFIG_KCOV
@@ -1799,7 +1808,11 @@ handle_debugger_trap(unsigned int exception, unsigned int code, unsigned int sub
 #endif
 
 	if (debugger_current_op == DBOP_BREAKPOINT) {
+#if MACH_KDP
 		kdp_raise_exception(exception, code, subcode, state);
+#else
+		CPUDEBUGGERRET = KERN_NOT_SUPPORTED;
+#endif /* MACH_KDP */
 	} else if (debugger_current_op == DBOP_STACKSHOT) {
 		CPUDEBUGGERRET = do_stackshot(NULL);
 #if PGO
@@ -1863,6 +1876,8 @@ handle_debugger_trap(unsigned int exception, unsigned int code, unsigned int sub
 	return;
 }
 
+extern int cn_mute;     /* kern.consmute, osfmk/console/serial_general.c */
+
 __attribute__((noinline, not_tail_called))
 void
 log(__unused int level, char *fmt, ...)
@@ -1879,9 +1894,11 @@ log(__unused int level, char *fmt, ...)
 	va_start(listp, fmt);
 	va_copy(listp2, listp);
 
-	disable_preemption();
-	_doprnt(fmt, &listp, cons_putc_locked, 0);
-	enable_preemption();
+	if (!cn_mute || panic_active()) {
+		disable_preemption();
+		_doprnt(fmt, &listp, cons_putc_locked, 0);
+		enable_preemption();
+	}
 
 	va_end(listp);
 

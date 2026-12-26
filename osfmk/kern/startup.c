@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -199,6 +200,10 @@ void scale_setup(void);
 extern void bsd_scale_setup(int);
 extern unsigned int semaphore_max;
 extern void stackshot_init(void);
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+extern void bcm_wait_for_all_cpus(void);
+#endif
 
 /*
  *	Running in virtual memory, on the interrupt stack.
@@ -861,6 +866,7 @@ kernel_bootstrap_thread(void)
 	csm_initialize_provisioning_profiles();
 #endif
 
+#if CONFIG_IMG4
 	kernel_bootstrap_log("trust_cache_init");
 
 	/* Initialize the runtime for the trust cache interface */
@@ -868,6 +874,7 @@ kernel_bootstrap_thread(void)
 
 	/* Load the static and engineering trust caches */
 	load_static_trust_cache();
+#endif
 
 	kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);
 
@@ -913,6 +920,10 @@ kernel_bootstrap_thread(void)
 
 #if KPERF
 	kperf_init_early();
+#endif
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	bcm_wait_for_all_cpus();
 #endif
 
 	/*

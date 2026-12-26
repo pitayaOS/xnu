@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Mach Operating System
  * Copyright (c) 1987 Carnegie-Mellon University
@@ -818,6 +819,11 @@ log_unnest_badness(
 	boolean_t       is_nested_map,
 	vm_map_offset_t lowest_unnestable_addr)
 {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* Every process unnests part of the shared region. */
+	(void)m; (void)s; (void)e;
+	return;
+#endif
 	struct timeval  tv;
 
 	if (shared_region_unnest_logging == 0) {
@@ -1278,7 +1284,10 @@ shared_region_check_np(
 			/* retrieve address of its first mapping... */
 			kr = vm_shared_region_start_address(shared_region, &start_address);
 			if (kr != KERN_SUCCESS) {
-				SHARED_REGION_TRACE_ERROR(("shared_region: %p [%d(%s)] "
+				/* An empty region is expected until dyld installs a cache. */
+				SHARED_REGION_TRACE((kr == KERN_INVALID_ADDRESS ?
+				    SHARED_REGION_TRACE_INFO_LVL : SHARED_REGION_TRACE_ERROR_LVL),
+				    ("shared_region: %p [%d(%s)] "
 				    "check_np(0x%llx) "
 				    "vm_shared_region_start_address() returned 0x%x\n",
 				    (void *)VM_KERNEL_ADDRPERM(current_thread()),

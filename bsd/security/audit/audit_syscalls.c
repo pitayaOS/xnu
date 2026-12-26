@@ -25,6 +25,7 @@
  * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * NOTICE: This file was modified by McAfee Research in 2004 to introduce
  * support for mandatory and extensible security protections.  This notice
@@ -79,14 +80,14 @@
 #include <security/mac_policy.h>
 #endif
 
+#include <IOKit/IOBSD.h>
+
+#if CONFIG_AUDIT
+
 #include <net/route.h>
 
 #include <netinet/in.h>
 #include <netinet/in_pcb.h>
-
-#include <IOKit/IOBSD.h>
-
-#if CONFIG_AUDIT
 
 #define IS_NOT_VALID_PID(p)     ((p) < 1 || (p) > PID_MAX)
 

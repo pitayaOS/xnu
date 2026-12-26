@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #include <sys/errno.h>
 
@@ -1182,6 +1183,7 @@ apple_protect_pager_create(
 	return pager;
 }
 
+#if CONFIG_CODE_DECRYPTION
 /*
  * apple_protect_pager_setup()
  *
@@ -1370,6 +1372,7 @@ apple_protect_pager_setup(
 
 	return (memory_object_t) pager;
 }
+#endif /* CONFIG_CODE_DECRYPTION */
 
 void
 apple_protect_pager_trim(void)

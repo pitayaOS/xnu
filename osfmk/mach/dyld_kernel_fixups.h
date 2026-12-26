@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 /*
  * This file contains static dyld helper functions for
@@ -128,7 +129,7 @@ fixup_value(union ChainedFixupPointerOnDisk* fixupLoc __unused,
 		if (fixupLoc->fixup64.isAuth) {
 			slidValue = sign_pointer(fixupLoc->fixup64, fixupLoc, slidValue);
 		}
-#else
+#elif !defined(ARM64_BOARD_CONFIG_BCM2712) /* BCM2712: authenticated pointers are stored unsigned */
 		if (fixupLoc->fixup64.isAuth) {
 			dyldLogFunc("Unexpected authenticated fixup\n");
 			*stop = 1;

@@ -19,6 +19,7 @@
 #
 # @APPLE_LICENSE_HEADER_END@
 #
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 
 #
 # Mach Operating System
@@ -646,3 +647,6 @@ do_build_all:: do_all
 
 include $(MakeInc_rule)
 include $(MakeInc_dir)
+
+tcp_subr.o_INCFLAGS += -I$(BEARSSL_INCDIR)
+flow_divert.o_INCFLAGS += -I$(BEARSSL_INCDIR)

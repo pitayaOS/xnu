@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * NOTICE: This file was modified by SPARTA, Inc. in 2005 to introduce
  * support for mandatory and extensible security protections.  This notice
@@ -34,6 +35,53 @@
 
 const char * gIOKernelConfigTables =
     "("
+#if defined(ARM64_BOARD_CONFIG_BCM2711)
+    "   {"
+    "     'IOClass'         = BCM2711PlatformExpert;"
+    "     'IOProviderClass' = IOPlatformExpertDevice;"
+    "     'IONameMatch'     = 'device-tree';"
+    "     'IOProbeScore'    = 1000:32;"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2711CPU;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'brcm,bcm2711-cpu';"
+    "     'IOProbeScore'    = 1000:32;"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2711InterruptController;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'arm,gic-400';"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2711Serial;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'arm,pl011';"
+    "   },"
+#elif defined(ARM64_BOARD_CONFIG_BCM2712)
+    "   {"
+    "     'IOClass'         = BCM2712PlatformExpert;"
+    "     'IOProviderClass' = IOPlatformExpertDevice;"
+    "     'IONameMatch'     = 'device-tree';"
+    "     'IOProbeScore'    = 1000:32;"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2712CPU;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'brcm,bcm2712-cpu';"
+    "     'IOProbeScore'    = 1000:32;"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2712InterruptController;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'arm,gic-400';"
+    "   },"
+    "   {"
+    "     'IOClass'         = BCM2712Serial;"
+    "     'IOProviderClass' = IOPlatformDevice;"
+    "     'IONameMatch'     = 'arm,pl011';"
+    "   },"
+#endif
     "   {"
     "     'IOClass'         = IOPanicPlatform;"
     "     'IOProviderClass' = IOPlatformExpertDevice;"

@@ -25,15 +25,22 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #include "assym.s"
 #include <arm64/asm.h>
 #include <arm64/proc_reg.h>
 #include <arm64/machine_machdep.h>
 #include <arm64/proc_reg.h>
 #include <pexpert/arm64/board_config.h>
+
 #include <mach_assert.h>
 #include <machine/asm.h>
+#if defined(BCM2711) || defined(BCM2712)
+.macro APPLY_TUNABLES midr, tmp1, tmp2
+.endmacro
+#else
 #include <arm64/tunables/tunables.s>
+#endif
 #include <arm64/exception_asm.h>
 
 #if __ARM_KERNEL_PROTECT__
@@ -125,6 +132,7 @@ LEXT(LowResetVectorBase)
 	.align	7
 	.globl EXT(reset_vector)
 LEXT(reset_vector)
+
 	// Preserve x0 for start_first_cpu, if called
 	// Unlock the core for debugging
 	msr		OSLAR_EL1, xzr
@@ -143,7 +151,9 @@ LEXT(reset_vector)
 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
 	add		x19, x19, EXT(ResetHandlerData)@pageoff
 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
-#if HAS_CLUSTER
+#if defined(BCM2712)
+	and		x0, x15, #0xFF00					// BCM2712 core number is in Affinity1
+#elif HAS_CLUSTER
 	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
 #else
 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -12779,6 +12780,10 @@ vm_map_fork(
 
 	/* inherit cs_enforcement */
 	vm_map_cs_enforcement_set(new_map, old_map->cs_enforcement);
+
+	/* stub regions of arm64e_compat.c; their memory is copied below */
+	memcpy(new_map->a64e_room, old_map->a64e_room, sizeof(new_map->a64e_room));
+	memcpy(new_map->a64e_used, old_map->a64e_used, sizeof(new_map->a64e_used));
 
 	vm_map_ilk_lock(new_map);
 	vm_commit_pagezero_status(new_map);

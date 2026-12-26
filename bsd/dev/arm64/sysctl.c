@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2003-2007 Apple Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <sys/param.h>
 #include <sys/kernel.h>
 #include <sys/sysctl.h>
@@ -37,6 +38,67 @@ extern int wfe_rec_none;
 extern uint32_t idle_proximate_timer_wfe;
 extern uint32_t idle_proximate_io_wfe_masked;
 extern uint32_t idle_proximate_io_wfe_unmasked;
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern uint64_t arm64e_in_rows, arm64e_replaced, arm64e_emulated, arm64e_own, arm64e_in_file, arm64e_in_dyld, arm64e_stale, arm64e_again, arm64e_traps;
+extern uint64_t arm64e_kext_eor3;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kext_eor3, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_kext_eor3, "EOR3 of kexts carried out by the kernel: a64e_kext_eor3=1");
+extern uint64_t arm64e_written;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_written, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_written, "times it was asked to drop pages of a file with replaced instructions, before somebody wrote or read it");
+extern uint64_t arm64e_first_pages;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_first_pages, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_first_pages, "first pages of programs that were found right at a start without a hash");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_replaced, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_replaced, "arm64e instructions replaced in memory");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_emulated, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_emulated, "arm64e instructions emulated");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_own, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_own, "of those replaced, in a page of the process's own");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_traps, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_traps, "times a thread stopped at an arm64e instruction that has a replacement");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stale, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_stale, "times a thread stopped at an instruction that was replaced already");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_rows, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_in_rows, "of the emulated ones, those carried out in the trap of the one before (a64e_rows=1)");
+extern uint64_t arm64e_stubs, arm64e_in_stubs, arm64e_stubs_healed, arm64e_stubs_refused;
+extern void arm64e_stubs_drop(void);
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_stubs, "rows of the shared cache that branch to a stub now (a64e_stubs=1)");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_stubs, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_in_stubs, "instructions in those rows");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_healed, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_stubs_healed, "times a library's stubs were written anew, its page having been dropped");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_refused, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_stubs_refused, "rows for which there was no stub: they are carried out");
+extern uint64_t arm64e_rooms, arm64e_kind[4], arm64e_stubs_left, arm64e_stubs_same;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_same, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_stubs_same, "of the rows, those that got the stub they had before their page was dropped");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_left, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_stubs_left, "times a thread was brought out of a stub before anybody looked at it");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_rooms, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_rooms, "rooms made for stubs of programs' own code");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kind_sha3, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_kind[0], "emulated: eor3, bcax, rax1, xar");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kind_fp, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_kind[1], "emulated: fjcvtzs, frint32, frint64");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kind_ldapur, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_kind[2], "emulated: ldapur");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kind_stlur, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_kind[3], "emulated: stlur");
+static int
+sysctl_stubs_drop SYSCTL_HANDLER_ARGS
+{
+	int v = 0, changed = 0, error = sysctl_io_number(req, 0, sizeof(v), &v, &changed);
+
+	if (error == 0 && changed) {
+		arm64e_stubs_drop();
+	}
+	return error;
+}
+SYSCTL_PROC(_machdep, OID_AUTO, arm64e_stubs_drop, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_stubs_drop, "I",
+    "for tests, with a64e_stubs=2: takes the stubs away as a dropped page would");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_again, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_again, "of those, times the word was written once more");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_file, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_in_file, "of those replaced, in a file's page outside the shared cache");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_dyld, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_in_dyld, "of those replaced, in the page of dyld's file by an ordinary process: a64e_dyld=1");
+#endif
 
 static
 SYSCTL_INT(_machdep, OID_AUTO, wfe_rec_max,

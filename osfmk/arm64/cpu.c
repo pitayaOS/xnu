@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	File:	arm64/cpu.c
  *
@@ -693,6 +694,10 @@ cpu_idle_exit(boolean_t from_reset)
 	Idle_load_context();
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern void bcm2712_ssbs_cpu_init(void);
+#endif
+
 void
 cpu_init(void)
 {
@@ -700,6 +705,10 @@ cpu_init(void)
 	arm_cpu_info_t *cpu_info_p;
 
 	assert(exception_stack_pointer() != 0);
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	bcm2712_ssbs_cpu_init();
+#endif
 
 	if (cdp->cpu_type != CPU_TYPE_ARM64) {
 		cdp->cpu_type = CPU_TYPE_ARM64;
@@ -1221,6 +1230,10 @@ cpu_machine_idle_init(boolean_t from_boot)
 #if !CONFIG_SPTM
 		ResetHandlerData.assist_reset_handler = 0;
 		ResetHandlerData.cpu_data_entries = ml_static_vtop((vm_offset_t)CpuDataEntries);
+#if defined(BCM2712)
+		/* The low reset vector reads this with the MMU and the caches off. */
+		flush_dcache((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData), FALSE);
+#endif
 #endif
 
 #ifdef MONITOR

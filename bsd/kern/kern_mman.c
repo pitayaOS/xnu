@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1988 University of Utah.
  * Copyright (c) 1991, 1993
@@ -874,6 +875,14 @@ map_anon_retry:
 		}
 #endif  /* radar 3777787 */
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		/* As in vn_read_common(): a non-executable mapping shows the file as on disk. */
+		extern bool arm64e_compat_reading(memory_object_control_t file, uint64_t from, uint64_t bytes);
+		extern void arm64e_compat_read(memory_object_control_t file);
+		if (!(prot & VM_PROT_EXECUTE) && ubc_get_cs_blobs(vp) != NULL && arm64e_compat_reading(control, file_pos, user_size)) {
+			arm64e_compat_read(control);
+		}
+#endif
 map_file_retry:
 		if (flags & MAP_RESILIENT_CODESIGN) {
 			int reject_prot = ((flags & MAP_PRIVATE) ? VM_PROT_EXECUTE : (VM_PROT_WRITE | VM_PROT_EXECUTE));

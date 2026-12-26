@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	Copyright (C) 1988, 1989,  NeXT, Inc.
  *
@@ -104,6 +105,12 @@
 #include <arm64/x86_64_compat.h>
 
 #if DEVELOPMENT || DEBUG
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern int bcm2712_proclog;
+#undef LOAD_FAILURE
+#define LOAD_FAILURE ({ if (bcm2712_proclog) { printf("[load] refused at mach_loader.c:%d\n", __LINE__); } 4; })
+#endif
+
 /*
  * CoreAnalytics event for tracking processes that attempt to use 4K pages
  * without proper entitlements.
@@ -800,8 +807,7 @@ load_machfile(
 	int vm_map_pageshift = PAGE_SHIFT;
 #if defined(__arm64__)
 	if (result->is_64bit_addr) {
-		/* enforce 16KB alignment of VM map entries */
-		vm_map_pageshift = SIXTEENK_PAGE_SHIFT;
+		vm_map_pageshift = ARM64_USER_PAGE_SHIFT;
 	} else {
 		vm_map_pageshift = (int)page_shift_user32;
 	}
@@ -1222,6 +1228,51 @@ grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype, cpu_subtype_t execf
 	return binary_grade;
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern bool arm64e_compat_checked(memory_object_control_t file, uint64_t at, const void *commands, size_t bytes);  /* osfmk/arm64/arm64e_compat.h */
+/*
+ * cs_validate_range() for the first pages of a Mach-O. `data` is the loader's copy and starts with
+ * `commands` bytes of load commands. It may contain instructions patched by arm64e_compat.c, whose
+ * hash does not match. The page can also be patched, or evicted and read back in, between the read
+ * and the check.
+ */
+static boolean_t
+validate_first_page(struct vnode *vp, off_t at, const void *data, vm_size_t bytes, vm_size_t commands, unsigned *tainted, vfs_context_t context)
+{
+	const void *hashed = data;
+	void *again = NULL;
+	boolean_t valid;
+
+	for (int tries = 0;; tries++) {
+		int resid = 0;
+
+		if (arm64e_compat_checked(ubc_getobject(vp, UBC_FLAGS_NONE), at, data, commands)) {
+			*tainted = 0;
+			valid = TRUE;
+			break;
+		}
+		*tainted = CS_VALIDATE_TAINTED;
+		valid = cs_validate_range(vp, NULL, at, hashed, bytes, tainted);
+		if ((valid && !(*tainted & CS_VALIDATE_TAINTED)) || tries == 4) {
+			break;
+		}
+		if (again == NULL && (again = kalloc_data(PAGE_SIZE, Z_WAITOK)) == NULL) {
+			break;
+		}
+		if (vn_rdwr(UIO_READ, vp, again, PAGE_SIZE, at, UIO_SYSSPACE, 0, vfs_context_ucred(context), &resid,
+		    vfs_context_proc(context)) != 0 || resid != 0 || memcmp(data, again, commands) != 0) {
+			valid = FALSE;
+			break;
+		}
+		hashed = again;
+	}
+	if (again != NULL) {
+		kfree_data(again, PAGE_SIZE);
+	}
+	return valid;
+}
+#endif
+
 /*
  * The file size of a mach-o file is limited to 32 bits; this is because
  * this is the limit on the kalloc() of enough bytes for a mach_header and
@@ -1263,7 +1314,9 @@ parse_machfile(
 	proc_t                  p = vfs_context_proc(imgp->ip_vfs_context);
 	int                     error;
 	int                     resid = 0;
+#if CONFIG_CODE_DECRYPTION
 	int                     spawn = (imgp->ip_flags & IMGPF_SPAWN);
+#endif
 	size_t                  mach_header_sz = sizeof(struct mach_header);
 	boolean_t               abi64;
 	boolean_t               got_code_signatures = FALSE;
@@ -1684,6 +1737,20 @@ parse_machfile(
 				    result,
 				    imgp);
 
+#ifdef ARM64_BOARD_CONFIG_BCM2712
+				if (ret == LOAD_SUCCESS && is_dyld && strncmp(scp64->segname, "__TEXT", sizeof(scp64->segname)) == 0 &&
+				    scp64->nsects <= (scp64->cmdsize - sizeof(*scp64)) / sizeof(struct section_64)) {
+					const struct section_64 *section = (const struct section_64 *)(scp64 + 1);
+					for (uint32_t s = 0; s < scp64->nsects; s++, section++) {
+						if (strncmp(section->sectname, "__text", sizeof(section->sectname)) == 0 &&
+						    section->offset >= scp64->fileoff && section->size <= scp64->filesize &&
+						    section->offset - scp64->fileoff <= scp64->filesize - section->size) {
+							result->dyld_text = file_offset + section->offset;
+							result->dyld_text_end = result->dyld_text + section->size;
+						}
+					}
+				}
+#endif
 				if (ret == LOAD_SUCCESS && scp64->fileoff == 0 && scp64->filesize > 0) {
 					/* Enforce a single segment mapping offset zero, with R+X
 					 * protection. */
@@ -1794,12 +1861,22 @@ parse_machfile(
 					while (off < alloc_size && ret == LOAD_SUCCESS) {
 						tainted = CS_VALIDATE_TAINTED;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+						valid = validate_first_page(vp,
+						    file_offset + off,
+						    (const void *)((uintptr_t)addr + off),
+						    MIN(PAGE_SIZE, cmds_size),
+						    MIN(PAGE_SIZE, cmds_size - off),
+						    &tainted,
+						    imgp->ip_vfs_context);
+#else
 						valid = cs_validate_range(vp,
 						    NULL,
 						    file_offset + off,
 						    (const void *)((uintptr_t)addr + off),
 						    MIN(PAGE_SIZE, cmds_size),
 						    &tainted);
+#endif
 						if (!valid || (tainted & CS_VALIDATE_TAINTED)) {
 							if (cs_debug) {
 								printf("CODE SIGNING: %s[%d]: invalid initial page at offset %lld validated:%d tainted:%d csflags:0x%x\n",
@@ -3435,6 +3512,7 @@ load_dylinker(
 	 */
 
 	if (use_alt_dyld) {
+#if CONFIG_PROC_UUID_POLICY
 		int policy_error;
 		uint32_t policy_flags = 0;
 		int32_t policy_gencount = 0;
@@ -3445,6 +3523,7 @@ load_dylinker(
 				name = dyld_alt_path;
 			}
 		}
+#endif /* CONFIG_PROC_UUID_POLICY */
 	} else if (use_dyld_suffix) {
 		size_t i = 0;
 
@@ -3506,6 +3585,12 @@ load_dylinker(
 		if (!myresult->platform_binary) {
 			result->csflags &= ~CS_NO_UNTRUSTED_HELPERS;
 		}
+#ifdef ARM64_BOARD_CONFIG_BCM2712
+		if (myresult->platform_binary && myresult->dyld_text != 0 && strcmp(name, DEFAULT_DYLD_PATH) == 0 && vp->v_mount == rootvnode->v_mount) {
+			extern void arm64e_compat_dyld(struct vnode *vnode, uint64_t text, uint64_t end);
+			arm64e_compat_dyld(vp, myresult->dyld_text, myresult->dyld_text_end);
+		}
+#endif
 
 #if CONFIG_ROSETTA
 		if (imgp->ip_flags & IMGPF_ROSETTA) {
@@ -3612,6 +3697,7 @@ load_rosetta(
 	if (imgp->ip_flags & IMGPF_ALT_ROSETTA) {
 		use_alt_rosetta = true;
 	} else {
+#if CONFIG_PROC_UUID_POLICY
 		int policy_error;
 		uint32_t policy_flags = 0;
 		int32_t policy_gencount = 0;
@@ -3619,6 +3705,7 @@ load_rosetta(
 		if (policy_error == 0 && (policy_flags & PROC_UUID_ALT_ROSETTA_POLICY) != 0) {
 			use_alt_rosetta = true;
 		}
+#endif /* CONFIG_PROC_UUID_POLICY */
 	}
 
 	if (use_alt_rosetta) {

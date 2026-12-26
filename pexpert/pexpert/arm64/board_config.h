@@ -2,6 +2,7 @@
  * Copyright (c) 2007-2025 Apple Inc. All rights reserved.
  * Copyright (c) 2005-2006 Apple Computer, Inc. All rights reserved.
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #ifndef _PEXPERT_ARM_BOARD_CONFIG_H
 #define _PEXPERT_ARM_BOARD_CONFIG_H
 
@@ -134,6 +135,26 @@
 
 #define NO_XNU_PLATFORM_ERROR_HANDLER  1
 #endif  /* ARM64_BOARD_CONFIG_T8101 */
+
+#ifdef ARM64_BOARD_CONFIG_BCM2711
+#include <pexpert/arm64/BCM2711.h>
+
+#define MAX_L2_CLINE 6
+#define MAX_CPUS 4
+#define MAX_CPU_CLUSTERS 1
+
+#define NO_XNU_PLATFORM_ERROR_HANDLER 1
+#endif /* ARM64_BOARD_CONFIG_BCM2711 */
+
+#ifdef ARM64_BOARD_CONFIG_BCM2712
+#include <pexpert/arm64/BCM2712.h>
+
+#define MAX_L2_CLINE 6
+#define MAX_CPUS 4
+#define MAX_CPU_CLUSTERS 1
+
+#define NO_XNU_PLATFORM_ERROR_HANDLER 1
+#endif /* ARM64_BOARD_CONFIG_BCM2712 */
 
 #ifdef ARM64_BOARD_CONFIG_T8103
 #include <pexpert/arm64/H13.h>

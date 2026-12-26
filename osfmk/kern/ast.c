@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -54,6 +55,12 @@
  * the rights to redistribute these changes.
  */
 
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <arm64/arm64e_compat.h>
+#endif
+#endif
 #include <kern/ast.h>
 #include <kern/counter.h>
 #include <kern/misc_protos.h>
@@ -307,6 +314,12 @@ ast_taken_user(void)
 static inline void
 handle_user_asts_interrupts_enabled(ast_t reasons, thread_t thread, task_t task)
 {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* before a signal is delivered or the thread is examined */
+	if ((reasons & (AST_APC | AST_BSD | AST_MACH_EXCEPTION)) != 0 && thread->machine.upcb != NULL) {
+		arm64e_out_of_stub(thread->machine.upcb);
+	}
+#endif
 #if CONFIG_DTRACE
 	if (reasons & AST_DTRACE) {
 		dtrace_ast();
@@ -367,8 +380,10 @@ handle_user_asts_interrupts_enabled(ast_t reasons, thread_t thread, task_t task)
 #if CONFIG_CPU_COUNTERS
 		kpc_thread_ast_handler(thread);
 #endif /* CONFIG_CPU_COUNTERS */
+#ifdef KPERF
 		kperf_thread_ast_handler(thread);
 		thread->kperf_ast = 0;
+#endif /* KPERF */
 	}
 
 	if (reasons & AST_RESET_PCS) {

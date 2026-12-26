@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * @OSF_FREE_COPYRIGHT@
  */
@@ -3819,7 +3820,9 @@ thread_dispatch(
 			 * kperf's running timer is active whenever the idle thread for a
 			 * CPU is not running.
 			 */
+#if KPERF
 			kperf_running_setup(processor, processor->last_dispatch);
+#endif /* KPERF */
 		}
 		running_timers_activate(processor);
 		processor->first_timeslice = TRUE;

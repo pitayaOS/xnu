@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 #
 # Mach Operating System
 # Copyright (c) 1986 Carnegie-Mellon University
@@ -136,6 +137,9 @@ OSUnserialize.cpo_CXXWARNFLAGS_ADD += -Wno-zero-as-null-pointer-constant
 OSUnserializeXML.cpo_CXXWARNFLAGS_ADD += -Wno-zero-as-null-pointer-constant
 
 # Rebuild if per-file overrides change
+bearssl_digest.o_INCFLAGS += -I$(BEARSSL_INCDIR)
+bearssl_rand.o_INCFLAGS += -I$(BEARSSL_INCDIR)
+
 ${OBJS}: $(firstword $(MAKEFILE_LIST))
 
 # Rebuild if global compile flags change

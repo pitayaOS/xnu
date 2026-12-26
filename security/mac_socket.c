@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*-
  * Copyright (c) 1999-2002 Robert N. M. Watson
  * Copyright (c) 2001 Ilmar S. Habibulin
@@ -101,7 +102,7 @@ mac_socket_check_accept(kauth_cred_t cred, struct socket *so)
 	return error;
 }
 
-#if CONFIG_MACF_SOCKET_SUBSET
+#if CONFIG_MACF_SOCKET_SUBSET && SOCKETS
 int
 mac_socket_check_accepted(kauth_cred_t cred, struct socket *so)
 {
@@ -113,7 +114,7 @@ mac_socket_check_accepted(kauth_cred_t cred, struct socket *so)
 	if (!mac_socket_enforce) {
 		return 0;
 	}
-#endif
+#endif /* CONFIG_MACF_SOCKET_SUBSET && SOCKETS */
 
 	if (sock_getaddr((socket_t)so, &sockaddr, 1) != 0) {
 		error = ECONNABORTED;

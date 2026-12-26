@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #include <string.h>
 #include <stdlib.h>
 #include <mach_assert.h>
@@ -84,8 +85,14 @@
 
 #include <arm64/proc_reg.h>
 #include <pexpert/arm64/boot.h>
+#if !defined(BCM2711) && !defined(BCM2712)
 #include <arm64/ppl/sart.h>
+#endif
+#if !defined(BCM2711) && !defined(BCM2712)
 #include <arm64/ppl/uat.h>
+#else
+static inline void *ptep_get_iommu(__unused pt_entry_t *ptep) { return NULL; }
+#endif
 
 #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
 #include <arm64/amcc_rorgn.h>
@@ -104,6 +111,7 @@
 #include <tests/xnupost.h>
 #endif
 
+static void pmap_phys_write_disable(vm_address_t va);
 
 #if HAS_MTE
 #error invalid configuration, you must be using CONFIG_SPTM
@@ -516,7 +524,7 @@ _Static_assert((ARM64_MAX_OFFSET_DEVICE_LARGE > ARM64_MIN_MAX_ADDRESS) && (ARM64
 _Static_assert((ARM64_MAX_OFFSET_DEVICE_SMALL > ARM64_MIN_MAX_ADDRESS) && (ARM64_MAX_OFFSET_DEVICE_SMALL <= MACH_VM_MAX_ADDRESS),
     "Small device address space size outside allowable range");
 
-#  ifdef XNU_TARGET_OS_OSX
+#  if defined(XNU_TARGET_OS_OSX) || defined(ARM64_BOARD_CONFIG_BCM2712)
 SECURITY_READ_ONLY_LATE(vm_map_offset_t) arm64_pmap_max_offset_default = MACH_VM_MAX_ADDRESS;
 #  else
 SECURITY_READ_ONLY_LATE(vm_map_offset_t) arm64_pmap_max_offset_default = 0x0;
@@ -2334,22 +2342,27 @@ pmap_bootstrap(
 	/**
 	 * Bootstrap any necessary SART data structures and values needed from the device tree.
 	 */
-	sart_bootstrap();
+#if !defined(BCM2711) && !defined(BCM2712)
+        sart_bootstrap();
+#endif
+        /**
+         * Don't make any assumptions about the alignment of avail_start before
+         * this point (i.e., pmap_data_bootstrap() performs allocations).
+         */
+        avail_start = PMAP_ALIGN(avail_start, __alignof(bitmap_t));
 
-	/**
-	 * Don't make any assumptions about the alignment of avail_start before this
-	 * point (i.e., pmap_data_bootstrap() performs allocations).
-	 */
-	avail_start = PMAP_ALIGN(avail_start, __alignof(bitmap_t));
+        const pmap_paddr_t pmap_struct_start = avail_start;
 
-	const pmap_paddr_t pmap_struct_start = avail_start;
-
-	asid_bitmap = (bitmap_t*)phystokv(avail_start);
-	avail_start = round_page(avail_start + asid_table_size);
+        asid_bitmap = (bitmap_t *)phystokv(avail_start);
+        avail_start = round_page(avail_start + asid_table_size);
 
 	memset((char *)phystokv(pmap_struct_start), 0, avail_start - pmap_struct_start);
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	vm_first_phys = gLowPhysSize != 0 ? gLowPhysBase : gPhysBase;
+#else
 	vm_first_phys = gPhysBase;
+#endif
 	vm_last_phys = trunc_page(avail_end);
 
 	queue_init(&map_pmap_list);
@@ -2819,7 +2832,7 @@ pmap_init(
 	 *	structures for pages we allocate to be page tables in
 	 *	pmap_expand().
 	 */
-	_vm_object_allocate(mem_size, pmap_object, VM_MAP_SERIAL_SPECIAL);
+	_vm_object_allocate(vm_last_phys - vm_first_phys, pmap_object, VM_MAP_SERIAL_SPECIAL);
 	pmap_object->copy_strategy = MEMORY_OBJECT_COPY_NONE;
 
 	/*
@@ -7235,7 +7248,8 @@ void
 pmap_sync_page_attributes_phys(
 	ppnum_t pp)
 {
-	flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);
+	/* ppnum_t has 32 bits: pp << PAGE_SHIFT loses addresses above 4 GiB. */
+	flush_dcache((vm_offset_t)ptoa(pp), PAGE_SIZE, TRUE);
 }
 
 #if CONFIG_COREDUMP
@@ -10876,6 +10890,9 @@ pmap_batch_set_cache_attributes_internal(
 	uint64_t state = states.state;
 	bool tlb_flush_pass_needed = !!(states.tlb_flush_pass_needed);
 	bool rt_cache_flush_pass_needed = !!(states.rt_cache_flush_pass_needed);
+#if defined(BCM2712)
+	bool cached_before = false;
+#endif /* defined(BCM2712) */
 
 	/* For verifying progress. */
 	__assert_only const uint64_t page_index_old = page_index;
@@ -10930,6 +10947,13 @@ pmap_batch_set_cache_attributes_internal(
 			if (wimg_bits_new == VM_WIMG_RT && wimg_bits_prev != VM_WIMG_RT) {
 				rt_cache_flush_pass_needed = true;
 			}
+#if defined(BCM2712)
+			/* Same condition as pmap_sync_wimg(). */
+			if (wimg_bits_new != wimg_bits_prev && (wimg_bits_prev == VM_WIMG_COPYBACK || wimg_bits_prev == VM_WIMG_WTHRU ||
+			    (wimg_bits_prev == VM_WIMG_INNERWBACK && wimg_bits_new != VM_WIMG_COPYBACK))) {
+				cached_before = true;
+			}
+#endif /* defined(BCM2712) */
 
 			pvh_unlock(pai);
 
@@ -11026,6 +11050,19 @@ pmap_batch_set_cache_attributes_internal(
 #endif /* XNU_MONITOR */
 	}
 
+#if defined(BCM2712)
+	/*
+	 * DMA on the BCM2712 is not cache-coherent. Dirty lines left from zeroing a fresh page
+	 * (vm_object_iopl_wire_empty) would be written back over its data later. Before the TLB
+	 * flush another core could fill a line again. All passes run in one call (no XNU_MONITOR).
+	 */
+	if (cached_before) {
+		for (unsigned int i = 0; i < page_cnt; i++) {
+			pmap_sync_page_attributes_phys(user_page_list[i].phys_addr);
+		}
+	}
+#endif /* defined(BCM2712) */
+
 	if (state == PMAP_BATCH_SET_CACHE_ATTRIBUTES_CACHEFLUSH_PASS) {
 		/* Pass 3: Flush the cache if the page is recently set to RT */
 		PMAP_TRACE(2, PMAP_CODE(PMAP__BATCH_UPDATE_CACHING), page_cnt, cacheattr, 0xCECC0DE3, page_index);
@@ -11055,9 +11092,13 @@ pmap_batch_set_cache_attributes_internal(
 				panic("%s: page is not managed; addr: 0x%016llx", __func__, paddr);
 			}
 
-			CleanPoC_DcacheRegion_Force_nopreempt_nohid(phystokv(paddr), PAGE_SIZE);
-
-			page_index++;
+#if defined(BCM2711) || defined(BCM2712)
+                        CleanPoC_DcacheRegion_Force(phystokv(paddr), PAGE_SIZE);
+#else
+                        CleanPoC_DcacheRegion_Force_nopreempt_nohid(
+                            phystokv(paddr), PAGE_SIZE);
+#endif
+                        page_index++;
 
 #if XNU_MONITOR
 			if (__improbable(pmap_pending_preemption() && (page_index < page_cnt))) {
@@ -12236,22 +12277,23 @@ pmap_unpin_kernel_pages(vm_offset_t kva __unused, size_t nbytes __unused)
 
 #endif /* !XNU_MONITOR */
 
-
-MARK_AS_PMAP_TEXT static inline void
-pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
-{
+MARK_AS_PMAP_TEXT __unused static inline void
+pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable) {
 #if XNU_MONITOR
 	pmap_ppl_lockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+#elif defined(BCM2711) || defined(BCM2712)
+#pragma unused(kva, size, ppl_writable)
 #else
 	pmap_ppl_lockdown_pages(kva, size, 0, ppl_writable);
 #endif
 }
 
-MARK_AS_PMAP_TEXT static inline void
-pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
-{
+MARK_AS_PMAP_TEXT __unused static inline void
+pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable) {
 #if XNU_MONITOR
 	pmap_ppl_unlockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+#elif defined(BCM2711) || defined(BCM2712)
+#pragma unused(kva, size, ppl_writable)
 #else
 	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
 #endif

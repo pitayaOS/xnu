@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -43,6 +44,10 @@ extern "C" {
 #include <libkern/section_keywords.h>
 
 void serial_keyboard_init(void);
+#if defined(ARM64_BOARD_CONFIG_BCM)
+void serial_keyboard_stats(uint64_t *polls, uint64_t *runtime_us);
+bool console_send_rest(void);
+#endif
 void serial_keyboard_start(void) __dead2;
 void serial_keyboard_poll(void) __dead2;
 

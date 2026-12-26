@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -4973,9 +4974,17 @@ vm_fault_internal(
 
 	counter_inc(&vm_statistics_faults);
 	counter_inc(&current_task()->faults);
+	need_copy = FALSE;
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* arm64e_compat.c asks for a private copy of a page that is only read and executed. */
+	if (fault_type & VM_PROT_COPY) {
+		fault_type &= ~VM_PROT_COPY;
+		caller_prot &= ~VM_PROT_COPY;
+		need_copy = TRUE;
+	}
+#endif
 	original_fault_type = fault_type;
 
-	need_copy = FALSE;
 	if (fault_type & VM_PROT_WRITE) {
 		need_copy = TRUE;
 	}
@@ -9581,6 +9590,11 @@ revalidate_text_page(task_t task, vm_map_offset_t code_addr)
 	ca_event_t             ca_event = NULL;
 	vm_prot_t              prot;
 	VM_MAP_LOCK_CTX_DECLARE(ctx);
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* arm64e_compat.c patches text pages after they are validated. */
+	return KERN_SUCCESS;
+#endif
 
 	map = task->map;
 	if (task->map == NULL) {

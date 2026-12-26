@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
@@ -1555,6 +1556,7 @@ copyOSStringAsCString(OSString *string)
 	return c_string;
 }
 
+
 extern "C" OS_ALWAYS_INLINE boolean_t
 IOCurrentTaskHasStringEntitlement(const char *entitlement, const char *value)
 {
@@ -1564,6 +1566,11 @@ IOCurrentTaskHasStringEntitlement(const char *entitlement, const char *value)
 extern "C" boolean_t
 IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *value)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return false;
+	}
+#endif
 	if (task == NULL) {
 		task = current_task();
 	}
@@ -1607,6 +1614,11 @@ IOCurrentTaskHasEntitlement(const char *entitlement)
 extern "C" boolean_t
 IOTaskHasEntitlement(task_t task, const char *entitlement)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return false;
+	}
+#endif
 	if (task == NULL) {
 		task = current_task();
 	}
@@ -1635,6 +1647,11 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
 extern "C" boolean_t
 IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *value)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return false;
+	}
+#endif
 	void *entitlement_object = NULL;
 
 	if (task == NULL) {
@@ -1684,6 +1701,11 @@ IOCurrentTaskGetEntitlement(const char *entitlement)
 extern "C" char*
 IOTaskGetEntitlement(task_t task, const char *entitlement)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return NULL;
+	}
+#endif
 	void *entitlement_object = NULL;
 	char *return_value = NULL;
 
@@ -1726,6 +1748,11 @@ IOTaskGetEntitlement(task_t task, const char *entitlement)
 extern "C" boolean_t
 IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return false;
+	}
+#endif
 	if (task == NULL) {
 		task = current_task();
 	}

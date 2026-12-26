@@ -1,9 +1,11 @@
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 #include <libkern/crypto/crypto_internal.h>
 #include <libkern/crypto/sha1.h>
 #include <kern/debug.h>
 #include <corecrypto/ccdigest.h>
 
 
+#if !CONFIG_CRYPTO_BEARSSL
 static uint64_t
 getCount(SHA1_CTX *ctx)
 {
@@ -76,6 +78,7 @@ SHA1Final_r(SHA1_CTX *context, void *digest)
 {
 	SHA1Final(digest, context);
 }
+#endif /* !CONFIG_CRYPTO_BEARSSL */
 
 
 /*

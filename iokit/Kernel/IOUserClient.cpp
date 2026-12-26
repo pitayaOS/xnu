@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSSharedPtr.h>
@@ -1575,6 +1576,11 @@ OSObject *
 IOUserClient::copyClientEntitlement( task_t task,
     const char * entitlement )
 {
+#if CONFIG_NO_AMFI
+	if (amfi == NULL) {
+		return NULL;
+	}
+#endif
 	void *entitlement_object = NULL;
 
 	if (task == NULL) {
@@ -4373,6 +4379,25 @@ is_io_service_set_authorization_id(
 }
 
 /* Routine io_service_open_ndr */
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * iotrace=<program>: log the services it opens and the external methods it calls. iotrace=all: log
+ * what every program opens. A name also sets Apple's trace mask of the same boot-arg (gIOKitTrace,
+ * IOKitDebug.cpp) to its first 7 bytes.
+ */
+extern "C" char *proc_name_address(void *);
+static TUNABLE_STR(bcm2712_iotrace, 33, "iotrace", "");
+static bool
+iotraced(bool open)
+{
+	if (bcm2712_iotrace[0] == 0) {
+		return false;
+	}
+	const char *name = proc_name_address(current_proc());
+	return strncmp(name, bcm2712_iotrace, strnlen(bcm2712_iotrace, 15)) == 0 || (open && strncmp(bcm2712_iotrace, "all", 4) == 0);
+}
+#endif
 kern_return_t
 is_io_service_open_extended(
 	io_object_t _service,
@@ -4441,6 +4466,12 @@ is_io_service_open_extended(
 #endif
 		res = service->newUserClient( owningTask, (void *) owningTask,
 		    connect_type, propertiesDict, &client );
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if (iotraced(true)) {
+			printf("[io] %d %s opens %s (%s) type %u: %x\n", proc_selfpid(), proc_name_address(current_proc()), service->getName(),
+			    service->getMetaClass()->getClassName(), (unsigned)connect_type, res);
+		}
+#endif
 
 		if (propertiesDict) {
 			propertiesDict->release();
@@ -6592,6 +6623,11 @@ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * 
 	}
 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (iotraced(false)) {
+		printf("[io] %d %s %s method %u: %x\n", proc_selfpid(), proc_name_address(current_proc()), getMetaClass()->getClassName(), selector, ret);
+	}
+#endif
 	return ret;
 }
 

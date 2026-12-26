@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md.
 export MakeInc_cmd=$(SRCROOT)/makedefs/MakeInc.cmd
 export MakeInc_def=$(SRCROOT)/makedefs/MakeInc.def
 export MakeInc_rule=$(SRCROOT)/makedefs/MakeInc.rule
@@ -33,6 +34,9 @@ PRIVATE_KERNELFILES = \
 	H15.h \
 	H16.h \
 	H17.h \
+	BCM2711.h \
+	BCM2712.h \
+	bcm2712_rng.h \
 	VMAPPLE.h
 
 
