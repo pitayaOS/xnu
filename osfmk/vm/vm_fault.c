@@ -3526,6 +3526,49 @@ MACRO_END
 }
 
 /*
+ * arm64e_compat.c replaces instructions in the pages of programs' files. A mapping without execute
+ * permission is for looking at the file, or for copying it, and shows it as on disk: vm_fault_internal()
+ * drops a page that programs run, reads it again and sets vmp_shown. Before anything is replaced in such
+ * a page it is taken from the mapping. a64e_shown=0: off.
+ */
+TUNABLE(bool, a64e_shown, "a64e_shown", true);
+uint64_t arm64e_shown, arm64e_moved;                    /* pages dropped for that; those in vm_page_relocate() */
+
+/* The object is locked. Its page may hold replaced instructions and is about to be shown. */
+static inline bool
+vm_fault_replaced_page(vm_object_t object, vm_page_t m, vm_prot_t prot)
+{
+#if HAS_MTE
+#pragma unused(object, m, prot)
+	return false;                                   /* vm_page.h has no vmp_shown then */
+#else
+	return __improbable(object->code_replaced && m->vmp_xpmapped && !m->vmp_shown && !(prot & VM_PROT_EXECUTE)) && a64e_shown &&
+	       !object->internal && !m->vmp_unusual && !m->vmp_cleaning && !m->vmp_laundry && !m->vmp_dirty && !m->vmp_precious &&
+	       !m->vmp_wpmapped && !VM_PAGE_WIRED(m);
+#endif
+}
+
+/*
+ * Drops such a page. The object is locked exclusively and counts a reader until the fault is over, so
+ * that nothing is replaced in the page that comes in its place: that one may be shown. Only the first
+ * object of a fault does so. Another one can only follow if the mapping is changed meanwhile; its page
+ * is dropped again until it comes back without replaced instructions.
+ */
+static void
+vm_fault_drop_replaced(vm_object_t object, vm_page_t m, vm_object_t *reader, vm_object_offset_t *offset)
+{
+	if (*reader == VM_OBJECT_NULL && object->code_readers < 7) {
+		object->code_readers++;
+		vm_object_reference_locked(object);
+		*reader = object;
+	}
+	*offset = m->vmp_offset;
+	pmap_disconnect(VM_PAGE_GET_PHYS_PAGE(m));
+	VM_PAGE_FREE(m);
+	os_atomic_inc(&arm64e_shown, relaxed);
+}
+
+/*
  * Sets the pmmpped, xpmapped, and wpmapped bits on the vm_page_t and updates accounting.
  * @return true if the page needs to be sync'ed via pmap_sync-page_data_physo
  * before being inserted into the pmap.
@@ -3538,6 +3581,13 @@ vm_fault_enter_set_mapped(
 	vm_prot_t fault_type)
 {
 	bool page_needs_sync = false;
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern bool arm64e_compat_runs(vm_object_t object, vm_page_t m);
+	if ((prot & VM_PROT_EXECUTE) && arm64e_compat_runs(object, m)) {
+		page_needs_sync = true;
+	}
+#endif
 	/*
 	 * NOTE: we may only hold the vm_object lock SHARED
 	 * at this point, so we need the phys_page lock to
@@ -3583,11 +3633,22 @@ vm_fault_enter_set_mapped(
 			pmap_unlock_phys_page(phys_page);
 		}
 	} else {
-		if (m->vmp_pmapped == FALSE) {
+#if HAS_MTE
+		const bool show = false;
+#else
+		const bool show = object->code_signed && !object->internal && !(prot & VM_PROT_EXECUTE) && !m->vmp_shown;
+#endif
+
+		if (m->vmp_pmapped == FALSE || show) {
 			ppnum_t phys_page = VM_PAGE_GET_PHYS_PAGE(m);
 
 			pmap_lock_phys_page(phys_page);
 			m->vmp_pmapped = TRUE;
+#if !HAS_MTE
+			if (show) {
+				m->vmp_shown = 1;
+			}
+#endif
 			pmap_unlock_phys_page(phys_page);
 		}
 	}
@@ -5004,6 +5065,9 @@ vm_fault_internal(
 			}
 		}
 	}
+	vm_object_t show_object = VM_OBJECT_NULL;               /* see vm_fault_drop_replaced() */
+	vm_object_offset_t show_offset = 0;
+
 RetryFault:
 	assert3p(written_on_object, ==, VM_OBJECT_NULL);
 
@@ -5267,6 +5331,26 @@ RetryFault:
 		if (m != VM_PAGE_NULL) {
 			m_object = cur_object;
 
+			if (vm_fault_replaced_page(cur_object, m, prot) && !m->vmp_busy && (show_object != cur_object || show_offset != m->vmp_offset)) {
+				if (object != cur_object) {
+					if (cur_object_lock_type == OBJECT_LOCK_SHARED) {
+						cur_object_lock_type = OBJECT_LOCK_EXCLUSIVE;
+						if (vm_object_lock_upgrade(cur_object) == FALSE) {
+							vm_object_unlock(object);
+							vm_fault_unlock_ctx(ctx, vml_ctx_for_vaddr);
+							goto RetryFault;
+						}
+					}
+				} else if (object_lock_type == OBJECT_LOCK_SHARED) {
+					object_lock_type = OBJECT_LOCK_EXCLUSIVE;
+					if (vm_object_lock_upgrade(object) == FALSE) {
+						vm_object_lock(object);
+						continue;
+					}
+				}
+				vm_fault_drop_replaced(cur_object, m, &show_object, &show_offset);
+				continue;
+			}
 			if (__improbable(page_sleep_needed)) {
 				/*
 				 * If a prior iteration of the loop requested vm_page_sleep(), re-validate the page
@@ -6946,6 +7030,14 @@ handle_copy_delay:
 
 		goto RetryFault;
 	}
+	if (m != VM_PAGE_NULL && vm_fault_replaced_page(m_object, m, prot) && (show_object != m_object || show_offset != m->vmp_offset)) {
+		/* This fault waited for a page that a program brought in, and ran, meanwhile. */
+		vm_fault_drop_replaced(m_object, m, &show_object, &show_offset);
+		vm_fault_cleanup(m_object, top_page);
+		vm_object_deallocate(object);
+		vm_fault_unlock_ctx(ctx, vml_ctx_for_vaddr);
+		goto RetryFault;
+	}
 	if (m != VM_PAGE_NULL) {
 		/*
 		 * Put this page into the physical map.
@@ -7198,6 +7290,12 @@ cleanup:
 #undef  RELEASE_PAGE
 
 done:
+	if (__improbable(show_object != VM_OBJECT_NULL)) {
+		vm_object_lock(show_object);
+		show_object->code_readers--;
+		vm_object_unlock(show_object);
+		vm_object_deallocate(show_object);
+	}
 	thread_interrupt_level(interruptible_state);
 
 	/*

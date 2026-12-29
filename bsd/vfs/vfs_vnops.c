@@ -1127,6 +1127,51 @@ vn_offset_unlock(struct fileglob *fg)
 	}
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * A file of the shared cache, without the patches of arm64e_compat.c. Through a buffer of the
+ * kernel's: a user's memory can take any time to come, and no page of the piece may be patched
+ * meanwhile.
+ */
+static int
+vn_read_cache_file(vnode_t vp, memory_object_control_t file, struct uio *uio, int ioflag, vfs_context_t ctx)
+{
+	extern void arm64e_compat_cache_begin(memory_object_control_t file, uint64_t from, uint64_t bytes);
+	extern void arm64e_compat_cache_end(memory_object_control_t file);
+	const user_ssize_t piece = 256 * 1024, size = MIN(uio_resid(uio), piece);
+	char *buffer;
+	int error = 0;
+
+	if (size == 0) {
+		return 0;
+	}
+	if ((buffer = kalloc_data(size, Z_WAITOK)) == NULL) {
+		return ENOMEM;
+	}
+	while (error == 0 && uio_resid(uio) > 0) {
+		const off_t from = uio_offset(uio);
+		const user_ssize_t want = MIN(MIN(uio_resid(uio), size), piece - (from & (piece - 1)));
+		UIO_STACKBUF(uio_buf, 1);
+		uio_t in = uio_createwithbuffer(1, from, UIO_SYSSPACE, UIO_READ, &uio_buf[0], sizeof(uio_buf));
+
+		uio_addiov(in, CAST_USER_ADDR_T(buffer), want);
+		arm64e_compat_cache_begin(file, (uint64_t)from, (uint64_t)want);
+		error = VNOP_READ(vp, in, ioflag, ctx);
+		arm64e_compat_cache_end(file);
+
+		const user_ssize_t got = want - uio_resid(in);
+		if (error == 0 && got > 0) {
+			error = uiomove(buffer, (int)got, uio);
+		}
+		if (got < want) {
+			break;
+		}
+	}
+	kfree_data(buffer, size);
+	return error;
+}
+#endif
+
 static int
 vn_read_common(vnode_t vp, struct uio *uio, int fflag, vfs_context_t ctx)
 {
@@ -1213,8 +1258,14 @@ vn_read_common(vnode_t vp, struct uio *uio, int fflag, vfs_context_t ctx)
 		/* A read returns the file as on disk, without the patches of arm64e_compat.c. */
 		extern bool arm64e_compat_reading(memory_object_control_t file, uint64_t from, uint64_t bytes);
 		extern void arm64e_compat_read(memory_object_control_t file);
-		const bool signed_file = vp->v_type == VREG && uio_offset(uio) >= 0 && ubc_get_cs_blobs(vp) != NULL &&
+		extern bool arm64e_compat_cache_file(memory_object_control_t file);
+		const bool has_code = vp->v_type == VREG && uio_offset(uio) >= 0 && ubc_get_cs_blobs(vp) != NULL;
+		const bool cache_file = has_code && arm64e_compat_cache_file(ubc_getobject(vp, UBC_FLAGS_NONE));
+		const bool signed_file = has_code && !cache_file &&
 		    arm64e_compat_reading(ubc_getobject(vp, UBC_FLAGS_NONE), uio_offset(uio), uio_resid(uio));
+		if (cache_file) {
+			error = vn_read_cache_file(vp, ubc_getobject(vp, UBC_FLAGS_NONE), uio, ioflag, ctx);
+		} else
 #endif
 		error = VNOP_READ(vp, uio, ioflag, ctx);
 #if defined(ARM64_BOARD_CONFIG_BCM2712)

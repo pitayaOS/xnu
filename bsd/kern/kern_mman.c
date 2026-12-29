@@ -876,10 +876,14 @@ map_anon_retry:
 #endif  /* radar 3777787 */
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
-		/* As in vn_read_common(): a non-executable mapping shows the file as on disk. */
+		/*
+		 * vm_fault() shows each page of a program as on disk, see vmp_shown. With a64e_shown=0 the
+		 * pages are dropped here instead, as in vn_read_common(), and what is replaced later is seen.
+		 */
+		extern bool a64e_shown;
 		extern bool arm64e_compat_reading(memory_object_control_t file, uint64_t from, uint64_t bytes);
 		extern void arm64e_compat_read(memory_object_control_t file);
-		if (!(prot & VM_PROT_EXECUTE) && ubc_get_cs_blobs(vp) != NULL && arm64e_compat_reading(control, file_pos, user_size)) {
+		if (!a64e_shown && !(prot & VM_PROT_EXECUTE) && ubc_get_cs_blobs(vp) != NULL && arm64e_compat_reading(control, file_pos, user_size)) {
 			arm64e_compat_read(control);
 		}
 #endif

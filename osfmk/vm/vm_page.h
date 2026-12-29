@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -378,7 +379,8 @@ struct vm_page {
 	 */
 	    vmp_using_mte : 1,
 #else
-	__vmp_unused : 1,
+	    vmp_shown:1,                      /* a mapping without execute permission may show it, see arm64e_compat.c (O) or */
+	                                      /* (O-shared AND pmap_page) */
 #endif /* HAS_MTE */
 	vmp_clustered:1,                      /* page is not the faulted page (O) or (O-shared AND pmap_page) */
 	    vmp_pmapped:1,                    /* page has at some time been entered into a pmap (O) or */

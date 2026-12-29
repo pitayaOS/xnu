@@ -374,7 +374,7 @@ struct vm_object {
 	    has_been_clipped:1,            /* true if it's ever been clipped */
 	    code_replaced:1,               /* arm64e_compat.c: pages of this file have replaced instructions */
 	    code_kept:1,                   /* arm64e_compat.c: replace nothing in this file's pages any more */
-	    code_readers:3;                /* arm64e_compat.c: read() calls that need this file's pages as on the disk */
+	    code_readers:3;                /* arm64e_compat.c: read() calls and page faults that need this file's pages as on disk */
 
 #if VM_OBJECT_ACCESS_TRACKING
 	uint32_t        access_tracking_reads;

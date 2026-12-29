@@ -11,10 +11,17 @@ Based on [Tanuj Ravi Rao's port](https://github.com/tansanrao/xnu); see [CREDITS
 
 Development builds boot macOS 26.5 (25F71) to the desktop on all four cores, with Apple's unmodified
 kexts. Tested on three boards, steppings C1 and D0. This tree is a cleaned-up version of those builds.
-Its DEVELOPMENT kernel has been booted to the desktop once, on one board (stepping D0).
+Its DEVELOPMENT kernel has been booted to the desktop on one board (stepping C1).
 
-You also need a boot loader that starts the kernel the way iBoot does, with a device tree for the board,
-and drivers for the hardware. The drivers are not public yet.
+You also need:
+
+- a boot loader that starts the kernel the way iBoot does. **It is not public yet.**
+- a [device tree](https://github.com/pitayaOS/DeviceTrees) for the board
+- drivers: [BroadcomBCM2712](https://github.com/pitayaOS/BroadcomBCM2712) (NVMe, clocks, the pins of the
+  radio chip), [RP1](https://github.com/pitayaOS/RP1) (USB, Ethernet, fan, header),
+  [InfineonCYW43455](https://github.com/pitayaOS/InfineonCYW43455) (Wi-Fi, Bluetooth) and
+  [BroadcomV3D71](https://github.com/pitayaOS/BroadcomV3D71) (Metal). The display's driver is not public
+  yet.
 
 Known limitations:
 
@@ -24,12 +31,30 @@ Known limitations:
 - Do not rely on **code signing**. Unsigned programs run, and with `amfi_get_out_of_my_way=1` any program
   can claim any entitlement. The kernel notices changed code pages, but only ends programs signed with
   `codesign -o kill`.
-- Copying programs with **rsync** while they are being started can give a wrong copy with a broken code
-  signature. A program that maps a file, as rsync does, can read instructions that the kernel has
-  replaced in memory; the file on the disk does not change. Use `cp`, `ditto`, `cat` or `tar`.
+- The **shared cache** (`dyld_shared_cache_arm64e.*`): `cat`, `cp`, `tar` and `ditto` copy it correctly
+  (`cat` checked on a Raspberry Pi, the others in QEMU). Programs that map its files see the
+  instructions that the kernel has replaced in memory; `rsync` stops with an error and makes no copy.
+  The files on the disk do not change. How Time Machine and Apple's installer read them is not known.
+- **Do not update macOS.** The kernel accepts no trust caches, and in QEMU Apple's installer ended with an
+  error.
+- After a program has read `/usr/lib/dyld`, for a copy or a checksum, program starts can stay about 15 %
+  slower until the next restart. `a64e_dyld=1` avoids that.
+- **`dtrace`** is not built in.
 - A **RELEASE** kernel builds but does not boot macOS: in QEMU it stops before `launchd` starts.
 - macOS 27 and other boards with the BCM2712 are untested.
 - The Raspberry Pi 4 (BCM2711) kernel builds but has never been booted here.
+
+## Fixed since the first version
+
+In the first version of this tree (`68a0e580f`):
+
+- The kernel panicked when macOS prepared an update.
+- Without `wsmetal=1`, programs other than WindowServer could be changed in memory by mistake. They then
+  took a wrong branch, without any error message.
+- `rsync` could make a wrong copy of a program that was being started. Copies of the shared cache had
+  wrong pages, also those made by `cp` or `cat`.
+- The serial console's output could stop for good. After more input the kernel panicked.
+- `fs_usage`, `sc_usage` and `ktrace` ended with "Invalid argument".
 
 ## Building
 
@@ -67,16 +92,20 @@ fips_mode=0x40 dyld_flags=0x9 -wdt-no-iokit -no_sigsys amfi_get_out_of_my_way=1 
 | `amfi_get_out_of_my_way=1` | Ad-hoc signed programs with Apple's private entitlements are killed |
 | `amfi_allow_any_signature=1` | No difference found so far |
 
-The port's own arguments are experimental and off by default, except `ssbs` and `vcmirror`:
+The port's own arguments are experimental and off by default, except `ssbs`, `vcmirror`, `a64e_shown` and
+`a64e_cacheread`:
 
 | Argument | What it does |
 |---|---|
 | `hwhash=1` | Uses the CPU's SHA-256 instructions |
 | `a64e_dyld=1` | Patches the PAC instructions in dyld's own pages, once for all processes instead of once per process |
 | `a64e_rows=1` | Emulates a run of SHA3 instructions in a single trap |
-| `a64e_stubs=1` | Replaces SHA3, `ldapur` and `stlur` instructions with branches to equivalent code. **Not ready:** very large programs can get much slower |
+| `a64e_stubs=1` | Replaces SHA3, `ldapur` and `stlur` instructions with branches to equivalent code. Tested on one board. Has no effect on libraries that a program brings along |
 | `a64e_kext_eor3=1` | Emulates EOR3 in kexts. Tested in QEMU only |
 | `lowmem=1` | Uses memory below the kernel. **Can destroy data** without a loader and drivers made for it |
+| `a64e_shown=0` | A program's file seen through a mapping can have replaced instructions, as copies by `rsync` then do |
+| `a64e_cacheread=0` | `cp`, `cat` and others read the shared cache's files with replaced instructions |
+| `wsmetal=1` | WindowServer is not changed to draw without a GPU. For use with BroadcomV3D71 |
 | `ssbs=0` | Switches speculative store bypass off. The default leaves Spectre variant 4 open |
 | `vcmirror=0` | Does not copy the serial console to the screen |
 

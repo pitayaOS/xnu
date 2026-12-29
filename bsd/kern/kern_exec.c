@@ -2120,6 +2120,13 @@ grade:
 
 	assert(imgp->ip_free_map == NULL);
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (!(load_result.csflags & CS_ENFORCEMENT)) {
+		extern void arm64e_compat_program(vm_map_t map, uint64_t start, uint64_t end);  /* osfmk/arm64/arm64e_compat.h */
+		arm64e_compat_program(map, load_result.min_vm_addr, load_result.max_vm_addr);
+	}
+#endif
+
 	/*
 	 * ERROR RECOVERY
 	 *

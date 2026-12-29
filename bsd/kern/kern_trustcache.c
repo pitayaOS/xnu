@@ -810,6 +810,11 @@ check_trust_cache_runtime_for_uuid(
 		return KERN_INVALID_ARGUMENT;
 	}
 
+#if !CONFIG_IMG4
+	/* The runtime and its lock are not set up without CONFIG_IMG4. */
+	return KERN_NOT_FOUND;
+#endif
+
 #if CONFIG_SPTM
 	ret = txm_check_trust_cache_runtime_for_uuid(check_uuid);
 #elif PMAP_CS_PPL_MONITOR
@@ -932,6 +937,12 @@ load_trust_cache_with_type(
 		}
 	}
 
+#if !CONFIG_IMG4
+	/* The runtime and its lock are not set up without CONFIG_IMG4, and img4if may be missing. */
+	printf("unable to load trust cache (type: %u): this kernel has none\n", type);
+	return KERN_NOT_SUPPORTED;
+#endif
+
 	/*
 	 * If we don't have an external manifest provided, we expect the img4_object to have
 	 * the manifest embedded. In this case, we need to extract the different artifacts
@@ -1049,6 +1060,10 @@ load_legacy_trust_cache(
 	} else if (os_add_overflow((uintptr_t)module_data, module_size, &length_check)) {
 		panic("overflow on the module: %p | %lu", module_data, module_size);
 	}
+
+#if !CONFIG_IMG4
+	return KERN_NOT_SUPPORTED;
+#endif
 
 #if CONFIG_SPTM
 	ret = txm_load_legacy_trust_cache(module_data, module_size);
@@ -1319,6 +1334,11 @@ static_trust_cache_capabilities(
 	*num_static_trust_caches_ret = 0;
 	*capabilities0_ret = kTCCapabilityNone;
 	*capabilities1_ret = kTCCapabilityNone;
+
+#if !CONFIG_IMG4
+	/* load_static_trust_cache() is not called without CONFIG_IMG4: there are none. */
+	return KERN_SUCCESS;
+#endif
 
 	/* Ensure static trust caches have been initialized */
 	if (trust_cache_static_init == false) {

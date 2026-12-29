@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1997 Apple Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1993, 1994 Theo de Raadt
@@ -222,10 +223,11 @@ ndqb(struct clist *clp, int flag)
 	}
 
 	if (flag == 0) {
-		count = clp->c_cl - clp->c_cf;
-		if (count <= 0) {
-			count = clp->c_ce - clp->c_cf;
-		}
+		/*
+		 * To the end of the ring if the data goes on at its start: c_cl - c_cf is negative then,
+		 * which a size_t does not show.
+		 */
+		count = (clp->c_cl > clp->c_cf ? clp->c_cl : clp->c_ce) - clp->c_cf;
 		goto out;
 	}
 

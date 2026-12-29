@@ -255,6 +255,12 @@ arm64e_compat_kexts(const void *collection, uintptr_t slide)
 	__asm__ volatile ("dsb ish\n ic ialluis\n dsb ish\n isb");
 }
 
+static bool
+in_cache(user_addr_t pc)
+{
+	return pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64;
+}
+
 /* wsmetal=1: a Metal device exists; WindowServer is not patched. */
 static TUNABLE(bool, windowserver_has_metal, "wsmetal", false);
 
@@ -309,26 +315,135 @@ change_own(vm_object_t object, vm_object_offset_t offset, vm_map_address_t page,
 	return true;
 }
 
+/* The piece of a file that vn_read_cache_file() is reading. Written with the object locked exclusively. */
+static struct { vm_object_t object; uint64_t from, end; } cache_window;
+
 /*
  * Replaced instructions must never reach the disk or a reader of the file. A file's page may be
  * changed only while it is clean, validated against the code signature and not wired, and the file
  * is not open for writing, mapped writable or being read. Validation after the change would fail.
  * arm64e_compat_written() and arm64e_compat_reading() drop the pages when one of these begins, if
  * code_replaced is set. The object is locked exclusively. Every path that changes a file's page
- * calls this, except change_in_place() for the shared cache (`file` false).
+ * calls this, except change_in_place() for the shared cache (`file` false), which calls
+ * cache_page_may_change().
+ * A page that a mapping without execute permission may show (vmp_shown, set by vm_fault()) is taken
+ * from all who map it. Who looks at it again faults, and vm_fault() reads it from the disk for them.
  */
+extern bool a64e_shown;                                 /* vm_fault.c */
+uint64_t arm64e_taken_back;
+
 static bool
 file_page_may_change(vm_object_t object, vm_page_t m)
 {
 	struct vnode *vnode;
 
-	if (object->internal || object->code_kept || object->code_readers != 0 || !object->pager_ready || object->pager == MEMORY_OBJECT_NULL ||
-	    !object->alive || object->terminating || m->vmp_dirty || m->vmp_precious || m->vmp_wpmapped || VM_PAGE_WIRED(m) ||
-	    m->vmp_cs_validated != VMP_CS_ALL_TRUE || m->vmp_cs_tainted != VMP_CS_ALL_FALSE ||
+	if (object->internal || object->code_kept || object->code_readers != 0 || cache_window.object == object || !object->pager_ready ||
+	    object->pager == MEMORY_OBJECT_NULL || !object->alive || object->terminating || m->vmp_dirty || m->vmp_precious || m->vmp_wpmapped ||
+	    VM_PAGE_WIRED(m) || m->vmp_cs_validated != VMP_CS_ALL_TRUE || m->vmp_cs_tainted != VMP_CS_ALL_FALSE ||
 	    (vnode = vnode_pager_lookup_vnode(object->pager)) == NULL || vnode_writecount(vnode) != 0) {
 		return false;
 	}
+	if (m->vmp_shown && a64e_shown) {
+		if (pmap_disconnect(VM_PAGE_GET_PHYS_PAGE(m)) & VM_MEM_MODIFIED) {
+			return false;
+		}
+		m->vmp_shown = 0;
+		os_atomic_inc(&arm64e_taken_back, relaxed);
+	}
 	object->code_replaced = 1;
+	return true;
+}
+
+/*
+ * The shared cache's files. All processes run the replaced instructions there, so the rules above
+ * would cost too much: any reader, or a writer count, would keep every word from being replaced.
+ * Instead vn_read_common() reads such a file in pieces, one reader at a time, into a buffer of the
+ * kernel's: arm64e_compat_cache_begin() drops the changed pages of the piece and keeps the piece
+ * unchanged until arm64e_compat_cache_end(). Meanwhile its instructions are emulated. A mapping of
+ * the file still shows the replaced words, and so does a read of a wired page: no program can wire
+ * one, and arm64e_cache_wired counts them.
+ * a64e_cacheread=0: readers get the replaced words.
+ */
+static TUNABLE(bool, a64e_cacheread, "a64e_cacheread", true);
+#define CACHE_FILES     8
+#define CACHE_PAGES     (1u << 17)                      /* of a file: 2 GB */
+#define CACHE_PATCHES   8
+/*
+ * Those with replaced words. Entries are never removed: another file's object at the same address is
+ * read in this way too, which is slower and no less right, see file_page_may_change().
+ */
+static vm_object_t cache_file[CACHE_FILES];
+static unsigned cache_files;
+static uint32_t cache_changed[CACHE_FILES][CACHE_PAGES / 32];   /* a bit for each page that may have replaced words */
+static unsigned cache_windows;
+static struct { vm_object_t object; uint64_t at; uint32_t old, new; } cache_patch[CACHE_PATCHES];
+static unsigned cache_patches;
+uint64_t arm64e_cache_reads, arm64e_cache_dropped, arm64e_cache_refused, arm64e_cache_wired, arm64e_cache_left;
+static LCK_GRP_DECLARE(cache_group, "arm64e_cache");
+static LCK_SPIN_DECLARE(cache_lock, &cache_group);
+static LCK_MTX_DECLARE(cache_read_lock, &cache_group);
+
+/* Its place in the table, or -1. */
+static int
+cache_file_number(vm_object_t object)
+{
+	for (unsigned k = 0, n = os_atomic_load(&cache_files, acquire); k < n; k++) {
+		if (cache_file[k] == object) {
+			return (int)k;
+		}
+	}
+	return -1;
+}
+
+/* The object is locked at least shared. `at`: the word's offset. */
+static bool
+cache_page_may_change(vm_object_t object, vm_page_t m, uint64_t at, uint32_t old, uint32_t new)
+{
+	const uint64_t page = at / PAGE_SIZE;
+	int file;
+
+	if (object->internal) {
+		return true;                                    /* a copy, not the file's page */
+	}
+	if (page >= CACHE_PAGES) {
+		return false;
+	}
+	if (cache_window.object == object && at >= cache_window.from && at < cache_window.end) {
+		os_atomic_inc(&arm64e_cache_refused, relaxed);
+		return false;
+	}
+	if ((file = cache_file_number(object)) < 0) {
+		if (object->code_readers != 0) {
+			return false;                           /* its reader took it for an ordinary file */
+		}
+		lck_spin_lock(&cache_lock);
+		if ((file = cache_file_number(object)) < 0 && cache_files < CACHE_FILES) {
+			file = (int)cache_files;
+			cache_file[file] = object;
+			os_atomic_store(&cache_files, cache_files + 1, release);
+		}
+		lck_spin_unlock(&cache_lock);
+		if (file < 0) {
+			return false;
+		}
+	}
+	os_atomic_or(&cache_changed[file][page / 32], 1u << (page % 32), relaxed);      /* the reader looks with the object locked exclusively */
+	/* From patch(): nothing traps there again once the page was dropped, so it is kept. */
+	if (old != 0 && old != new && replacement(old) == 0 && (new & 0xFC000000) != 0x14000000) {
+		lck_spin_lock(&cache_lock);
+		unsigned k = 0;
+		while (k < cache_patches && (cache_patch[k].object != object || cache_patch[k].at != at)) {
+			k++;
+		}
+		if (k < CACHE_PATCHES) {
+			cache_patch[k].object = object;
+			cache_patch[k].at = at;
+			cache_patch[k].old = old;
+			cache_patch[k].new = new;
+			os_atomic_store(&cache_patches, MAX(cache_patches, k + 1), release);
+		}
+		lck_spin_unlock(&cache_lock);
+	}
 	return true;
 }
 
@@ -355,13 +470,14 @@ change_in_place(vm_object_t object, vm_object_offset_t offset, vm_map_address_t 
 		vm_object_unlock(object);
 		object = below;
 	}
-	if (file && m != VM_PAGE_NULL && !object->internal && !file_page_may_change(object, m)) {
-		goto out;
-	}
 	if (m != VM_PAGE_NULL && object->alive && !object->terminating && !m->vmp_busy && !m->vmp_unusual && !m->vmp_cleaning && !m->vmp_laundry &&
-	    !vm_page_is_fictitious(m) && pmap_find_pa(vm_map_pmap(current_map()), page) == ptoa(VM_PAGE_GET_PHYS_PAGE(m))) {
+	    !vm_page_is_fictitious(m) && pmap_find_pa(vm_map_pmap(current_map()), page) == ptoa(VM_PAGE_GET_PHYS_PAGE(m)) &&
+	    (!file || object->internal || file_page_may_change(object, m))) {
 		uint32_t *words = (uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m)));
 
+		if (!file && !cache_page_may_change(object, m, offset + w * sizeof(uint32_t), old, new)) {
+			goto out;
+		}
 		put(&words[w], old, new);
 		done = true;
 	}
@@ -499,6 +615,153 @@ arm64e_compat_read(memory_object_control_t file)
 		assert(object->code_readers != 0);
 		object->code_readers--;
 		vm_object_unlock(object);
+	}
+}
+
+bool
+arm64e_compat_cache_file(memory_object_control_t file)
+{
+	return a64e_cacheread && os_atomic_load(&cache_files, relaxed) != 0 && cache_file_number(memory_object_control_to_vm_object(file)) >= 0;
+}
+
+/* From here to arm64e_compat_cache_end() this piece of the file is as on the disk. For a short time only. */
+void
+arm64e_compat_cache_begin(memory_object_control_t file, uint64_t from, uint64_t bytes)
+{
+	vm_object_t object = memory_object_control_to_vm_object(file);
+	const uint64_t end = vm_object_round_page(from + bytes);
+	uint32_t *changed;
+	uint64_t last;
+	bool all;
+
+	from = vm_object_trunc_page(from);
+	lck_mtx_lock(&cache_read_lock);
+	changed = cache_changed[cache_file_number(object)];
+	vm_object_lock(object);
+	cache_window.object = object;
+	cache_window.from = from;
+	cache_window.end = end;
+	cache_windows++;
+	all = object->code_replaced;                            /* no file of the cache, but one at such an object's old address */
+	last = MIN(MIN(end, file_end(object)) / PAGE_SIZE, CACHE_PAGES);
+	vm_object_unlock(object);
+	arm64e_cache_reads++;
+#define CHANGED(p) (all || os_atomic_load(&changed[(p) / 32], relaxed) >> ((p) % 32) & 1)
+	for (uint64_t page = from / PAGE_SIZE, first; page < last; page++) {
+		if (!CHANGED(page)) {
+			continue;
+		}
+		for (first = page; page < last && CHANGED(page); page++) {
+		}
+		drop_pages(file, first * PAGE_SIZE, (page - first) * PAGE_SIZE);
+		arm64e_cache_dropped += page - first;
+		/* One that is there may be new, or is wired and could not be dropped: it keeps its bit. */
+		vm_object_lock_shared(object);
+		for (uint64_t p = first; p < page; p++) {
+			const vm_page_t m = vm_page_lookup(object, p * PAGE_SIZE);
+
+			if (m == VM_PAGE_NULL) {
+				os_atomic_andnot(&changed[p / 32], 1u << (p % 32), relaxed);
+			} else if (VM_PAGE_WIRED(m)) {
+				arm64e_cache_wired++;                   /* its reader gets the replaced words */
+			}
+		}
+		vm_object_unlock(object);
+	}
+#undef CHANGED
+}
+
+/*
+ * vm_fault() is about to let a program run this page. The patches of patch() are put back if it came
+ * from the disk again: nothing would trap for them. The object is locked at least shared. True: the
+ * page was changed.
+ */
+bool
+arm64e_compat_runs(vm_object_t object, vm_page_t m)
+{
+	bool changed = false;
+
+	for (unsigned k = 0, n = os_atomic_load(&cache_patches, acquire); k < n; k++) {
+		const uint64_t page = cache_patch[k].at / PAGE_SIZE;
+
+		/* arm64e_compat_cache_end() does it for a piece that is being read. */
+		if (cache_patch[k].object == object && m->vmp_offset == page * PAGE_SIZE && !object->internal &&
+		    m->vmp_cs_validated == VMP_CS_ALL_TRUE && m->vmp_cs_tainted == VMP_CS_ALL_FALSE &&
+		    !(cache_window.object == object && cache_patch[k].at >= cache_window.from && cache_patch[k].at < cache_window.end)) {
+			uint32_t *word = &((uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))))[(cache_patch[k].at & PAGE_MASK) / 4];
+
+			if (os_atomic_load(word, relaxed) == cache_patch[k].old) {
+				os_atomic_or(&cache_changed[cache_file_number(object)][page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
+				put(word, cache_patch[k].old, cache_patch[k].new);
+				changed = true;
+			}
+		}
+	}
+	return changed;
+}
+
+/*
+ * The piece may be patched again. First the patches of patch() are put back into pages that programs
+ * may run already. A page that is not in memory gets them in arm64e_compat_runs(). One that stays
+ * busy for two seconds is left to the next reader of the piece: arm64e_cache_left counts these.
+ */
+void
+arm64e_compat_cache_end(memory_object_control_t file)
+{
+	vm_object_t object = memory_object_control_to_vm_object(file);
+	uint64_t until, soon, left = 0;
+	const char *why = NULL;
+	bool again = false;
+
+	clock_interval_to_deadline(2, NSEC_PER_SEC, &until);
+	vm_object_lock(object);
+	for (unsigned k = 0; k < cache_patches; k++) {
+		const uint64_t page = cache_patch[k].at / PAGE_SIZE;
+		vm_page_t m;
+		bool busy = false;
+
+		if (cache_patch[k].object != object || cache_patch[k].at < cache_window.from || cache_patch[k].at >= cache_window.end) {
+			continue;
+		}
+		while ((m = vm_page_lookup(object, page * PAGE_SIZE)) != VM_PAGE_NULL) {
+			if (m->vmp_busy || m->vmp_cleaning) {                                   /* somebody runs into it just now */
+				if ((busy = mach_absolute_time() >= until)) {
+					break;
+				}
+				clock_interval_to_deadline(10, NSEC_PER_MSEC, &soon);
+				m->vmp_wanted = TRUE;
+				lck_rw_sleep_deadline(&object->Lock, LCK_SLEEP_PROMOTED_PRI | LCK_SLEEP_EXCLUSIVE, (event_t)m, THREAD_UNINT, soon);
+			} else if (m->vmp_unusual || vm_page_is_fictitious(m) || m->vmp_cs_validated == VMP_CS_ALL_TRUE) {
+				break;
+			} else {
+				/* Its signature is checked first: with the patch it would fail, and end all who use the page. */
+				vm_page_validate_cs(m, PAGE_SIZE, 0);                           /* may unlock */
+				if ((m = vm_page_lookup(object, page * PAGE_SIZE)) != VM_PAGE_NULL && !m->vmp_busy && m->vmp_cs_validated != VMP_CS_ALL_TRUE) {
+					break;
+				}
+			}
+		}
+		if (m == VM_PAGE_NULL) {
+			continue;
+		}
+		if (!busy && !m->vmp_unusual && !vm_page_is_fictitious(m) && m->vmp_cs_validated == VMP_CS_ALL_TRUE && m->vmp_cs_tainted == VMP_CS_ALL_FALSE) {
+			os_atomic_or(&cache_changed[cache_file_number(object)][page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
+			put(&((uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))))[(cache_patch[k].at & PAGE_MASK) / 4], cache_patch[k].old, cache_patch[k].new);
+			again = true;
+		} else {
+			arm64e_cache_left++;
+			left = page * PAGE_SIZE;
+			why = busy ? "stays busy" : "is not as signed";
+		}
+	}
+	cache_window.object = VM_OBJECT_NULL;
+	vm_object_unlock(object);
+	lck_mtx_unlock(&cache_read_lock);
+	if (why != NULL && arm64e_cache_left <= 10) {
+		printf("arm64e: the page at 0x%llx of the shared cache's file %s; its patch waits for the next reader\n", left, why);
+	}
+	if (again) {
+		__asm__ volatile ("dsb ish\n ic ialluis\n dsb ish\n isb");
 	}
 }
 
@@ -698,19 +961,24 @@ shadow_now(uint64_t window)
 /*
  * WindowServer 26.5 can render on the CPU, but __WSSystemCanCompositeWithMetal aborts after 30 s
  * without a Metal device. The PACDA at +0x4c in that function traps on first use; the function is
- * then patched to answer no after 4 s.
+ * then patched to answer no after 4 s. Every program's PACDA leads here: `seconds` and `timeout` say
+ * whether it is this function, and the two other places are only looked at if it is.
  */
 static void
 software_compositor(user_addr_t pacda)
 {
-	if (windowserver_has_metal) {
+	if (windowserver_has_metal || !in_cache(pacda)) {
 		return;
 	}
 	const user_addr_t seconds = pacda + 0x9c, timeout = pacda + 0xc0;
 	const uint32_t long_wait = LONG_WAIT, to_abort = 0xB5000275;    /* cbnz x21, abort */
 	uint32_t a, b;
 
-	if (copyin_atomic32(seconds, &a) == 0 && copyin_atomic32(timeout, &b) == 0 && a == long_wait && b == to_abort) {
+	if (copyin_atomic32(seconds, &a) != 0 || copyin_atomic32(timeout, &b) != 0 ||
+	    (a != long_wait && a != 0xD503201F) || (b != to_abort && b != 0xB5000095)) {
+		return;
+	}
+	if (a == long_wait && b == to_abort) {
 		/* cbnz x21, the return. With this alone it waits longer but does not abort. */
 		if (patch(timeout, to_abort, 0xB5000095) && patch(seconds, long_wait, 0xD503201F)) {
 			printf("arm64e: WindowServer may draw without Metal\n");
@@ -886,7 +1154,7 @@ instead(uint32_t i, uint32_t out[3])
  * trap writes the stubs again from `copy`. Libraries are identified by UUID, valid across slides.
  */
 static TUNABLE(unsigned, a64e_stubs, "a64e_stubs", 0);          /* 2: enables machdep.arm64e_stubs_drop, for tests */
-uint64_t arm64e_stubs, arm64e_in_stubs, arm64e_stubs_healed, arm64e_stubs_refused, arm64e_rooms, arm64e_stubs_left, arm64e_stubs_same;
+uint64_t arm64e_stubs, arm64e_in_stubs, arm64e_stubs_healed, arm64e_stubs_refused, arm64e_stubs_noroom, arm64e_rooms, arm64e_stubs_left, arm64e_stubs_same;
 uint64_t arm64e_kind[4];                                /* emulated: SHA3, fjcvtzs and frint, ldapur, stlur */
 
 #define ROOM    4096
@@ -899,7 +1167,18 @@ static struct stubbed {
 	uint32_t *copy;
 } known[KNOWN];
 static unsigned knowns;
-static uint64_t hopeless[256];                          /* rows that get no stub */
+/*
+ * What gets no stub, so that it is not looked at again each time: a row by its address, or a page by
+ * its address + 1 where nothing in it can get one.
+ */
+#define HOPELESS 2048
+static uint64_t hopeless[HOPELESS];
+
+static uint64_t *
+hopeless_line(uint64_t key)
+{
+	return &hopeless[(key * 0x9E3779B97F4A7C15ull) >> 53];
+}
 static LCK_GRP_DECLARE(stubs_group, "arm64e_stubs");
 static LCK_MTX_DECLARE(stubs_lock, &stubs_group);
 
@@ -1073,13 +1352,7 @@ stub_word(struct stubbed *s, unsigned k)
  * it at fork.
  */
 #define OWN     (256 * 1024u)
-#define REACH   (120ll << 20)
-
-static bool
-in_cache(user_addr_t pc)
-{
-	return pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64;
-}
+#define REACH   ((128ll << 20) - 2 * (int64_t)OWN)              /* a branch reaches 128 MB, to the room's last word and back */
 
 /* Code nobody can write in place. Stubs for code made at run time would fill the rooms. */
 static bool
@@ -1107,6 +1380,38 @@ lasting_code(user_addr_t pc)
 	return lasting;
 }
 
+static bool
+make_room(vm_map_t map, unsigned r, uint64_t where)
+{
+	mach_vm_offset_ut at = where;
+
+	if (mach_vm_map_kernel(map, &at, OWN, 0, VM_MAP_KERNEL_FLAGS_FIXED(), IPC_PORT_NULL, 0, FALSE,
+	    VM_PROT_READ | VM_PROT_EXECUTE, VM_PROT_READ | VM_PROT_EXECUTE, VM_INHERIT_COPY) != KERN_SUCCESS) {
+		return false;
+	}
+	map->a64e_room[r] = at;
+	map->a64e_used[r] = 0;
+	os_atomic_inc(&arm64e_rooms, relaxed);
+	return true;
+}
+
+/*
+ * Called before a program runs, with the range it was loaded to. After a big program little address
+ * space within a branch's reach of its code is left, and its own allocations take that. So a program
+ * of 32 MB or more gets its first room here. That costs a map entry, no memory.
+ */
+void
+arm64e_compat_program(vm_map_t map, uint64_t start, uint64_t end)
+{
+	if (a64e_stubs == 0 || VM_MAP_PAGE_SIZE(map) != PAGE_SIZE || pmap_get_vm_map_cs_enforced(vm_map_pmap(map)) ||
+	    end <= start || end - start < (32ull << 20) || map->a64e_room[0] != 0) {
+		return;
+	}
+	end = vm_map_round_page(end, vm_map_page_mask(map));
+	for (unsigned k = 0; k < 16 && !make_room(map, 0, end + k * OWN); k++) {
+	}
+}
+
 /* A room with n free words within reach of pc, a new one if needed, or -1. stubs_lock is held. */
 static int
 own_room(user_addr_t pc, unsigned n)
@@ -1126,16 +1431,12 @@ own_room(user_addr_t pc, unsigned n)
 	}
 	for (int64_t far = 1 << 20; far < REACH; far += 1 << 20) {
 		for (int side = 0; side < 2; side++) {
-			mach_vm_offset_ut at = (pc & ~((1ull << 20) - 1)) + (side ? -far : far);
+			uint64_t at = (pc & ~((1ull << 20) - 1)) + (side ? -far : far);
 
 			if (side && pc < (uint64_t)far + (1ull << 32)) {
 				continue;                       /* kept free below 4 GB */
 			}
-			if (mach_vm_map_kernel(map, &at, OWN, 0, VM_MAP_KERNEL_FLAGS_FIXED(), IPC_PORT_NULL, 0, FALSE,
-			    VM_PROT_READ | VM_PROT_EXECUTE, VM_PROT_READ | VM_PROT_EXECUTE, VM_INHERIT_COPY) == KERN_SUCCESS) {
-				map->a64e_room[r] = at;
-				map->a64e_used[r] = 0;
-				arm64e_rooms++;
+			if (make_room(map, (unsigned)r, at)) {
 				return r;
 			}
 		}
@@ -1143,16 +1444,22 @@ own_room(user_addr_t pc, unsigned n)
 	return -1;
 }
 
-/* A stub in the process's own room. stubs_lock is held. */
+/* A stub in the process's own room. *none: nothing else in this page gets one either. stubs_lock is held. */
 static bool
-own_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned row)
+own_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned row, bool *none)
 {
 	vm_map_t map = current_map();
 	user_addr_t at;
 	uint32_t is;
 	int r;
 
-	if (!lasting_code(pc) || (r = own_room(pc, n + 1)) < 0) {
+	if (!lasting_code(pc)) {
+		*none = true;
+		return false;
+	}
+	if ((r = own_room(pc, n + 1)) < 0) {
+		*none = true;
+		arm64e_stubs_noroom++;
 		return false;
 	}
 	at = map->a64e_room[r] + map->a64e_used[r] * 4;
@@ -1220,10 +1527,14 @@ row_to_stub(user_addr_t pc, uint32_t i)
 {
 	uint32_t stub[LONGEST * 3 + 1], first = i;
 	unsigned n = 0, row = 0, more;
-	uint64_t me = in_cache(pc) ? pc : pc ^ (uint64_t)current_map();
-	bool done;
+	uint64_t me = in_cache(pc) ? pc : pc ^ (uint64_t)current_map(), page = (me & ~(uint64_t)PAGE_MASK) | 1;
+	bool done, none = false;
+	const unsigned windows = cache_windows;
 
-	if (a64e_stubs == 0 || hopeless[pc >> 2 & 255] == me || current_thread()->machine.DebugData != NULL) {
+	if (in_cache(pc) && cache_window.object != VM_OBJECT_NULL) {
+		return false;                                   /* it is being read: emulated until then */
+	}
+	if (a64e_stubs == 0 || *hopeless_line(me) == me || (!in_cache(pc) && *hopeless_line(page) == page) || current_thread()->machine.DebugData != NULL) {
 		return false;
 	}
 	if (!in_cache(pc) && pmap_get_vm_map_cs_enforced(vm_map_pmap(current_map()))) {
@@ -1242,17 +1553,19 @@ row_to_stub(user_addr_t pc, uint32_t i)
 	} while (in_cache(pc) && (i & 0xFE000000) == 0xCE000000 && row < LONGEST && ((pc + row * 4) & PAGE_MASK) != 0 &&
 	    copyin_atomic32(pc + row * 4, &i) == 0 && (i & 0xFE000000) == 0xCE000000);
 	if (row == 0) {
-		hopeless[pc >> 2 & 255] = me;
+		*hopeless_line(me) = me;
 		return false;
 	}
 	lck_mtx_lock(&stubs_lock);
-	done = in_cache(pc) ? cache_stub(pc, first, stub, n, row) : own_stub(pc, first, stub, n, row);
+	done = in_cache(pc) ? cache_stub(pc, first, stub, n, row) : own_stub(pc, first, stub, n, row, &none);
 	if (done) {
 		arm64e_stubs++;
 		arm64e_in_stubs += row;
 	} else {
 		arm64e_stubs_refused++;
-		hopeless[pc >> 2 & 255] = me;
+		if (!in_cache(pc) || cache_windows == windows) {
+			*hopeless_line(none ? page : me) = none ? page : me;
+		}
 	}
 	lck_mtx_unlock(&stubs_lock);
 	return done;
@@ -1290,7 +1603,7 @@ stub_again(user_addr_t pc, uint32_t i)
 {
 	struct stubbed *s;
 	unsigned k;
-	bool done = false, cache;
+	bool done = false, wait = false, cache;
 
 	if (a64e_stubs == 0) {
 		return false;
@@ -1313,6 +1626,9 @@ stub_again(user_addr_t pc, uint32_t i)
 					}
 				}
 				done = stub_word(s, k);
+				if (!done && i == 0) {          /* its page is being read, see arm64e_compat_cache_begin() */
+					done = wait = true;
+				}
 			}
 		} else if ((i & 0xFC000000) == 0x14000000) {
 			user_addr_t to = pc + ((int64_t)((uint64_t)i << 38) >> 36);
@@ -1321,6 +1637,9 @@ stub_again(user_addr_t pc, uint32_t i)
 		}
 	}
 	lck_mtx_unlock(&stubs_lock);
+	if (wait) {
+		delay(1000);
+	}
 	if (done) {
 		os_atomic_inc(&arm64e_stale, relaxed);
 		__asm__ volatile ("dsb ish\n ic ialluis\n dsb ish\n isb");
@@ -1686,7 +2005,7 @@ arm64e_compat_fixup(arm_saved_state_t *state)
 	 * copyin_atomic32() above: copyin() goes by bytes and could mix the old word with the new
 	 * one.
 	 */
-	if (i == SHADOW_NOW) {                                  /* for cbz w0, +0x18 */
+	if (i == SHADOW_NOW && in_cache(pc)) {                                  /* for cbz w0, +0x18 */
 		bool make = (uint32_t)get_saved_state_reg(state, 0) != 0 && shadow_now(get_saved_state_reg(state, 20));
 		add_saved_state_pc(state, make ? 4 : 0x18);
 		return true;

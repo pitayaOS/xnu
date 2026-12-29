@@ -24,6 +24,7 @@
 #ifndef ARM64E_COMPAT_H
 #define ARM64E_COMPAT_H
 #include <mach/memory_object_types.h>
+#include <mach/mach_types.h>
 #include <mach/thread_status.h>
 #include <stdbool.h>
 
@@ -39,6 +40,9 @@ extern bool arm64e_kext_fixup(arm_context_t *context);
 struct vnode;
 extern void arm64e_compat_dyld(struct vnode *vnode, uint64_t text, uint64_t end);
 
+/* Before a program runs, loaded from `start` to `end`: with a64e_stubs, a big one gets room for stubs near its code. */
+extern void arm64e_compat_program(vm_map_t map, uint64_t start, uint64_t end);
+
 /* Patches all kexts of a kernel collection. Call before it is mapped read-only. */
 extern void arm64e_compat_kexts(const void *collection, uintptr_t slide);
 
@@ -53,6 +57,10 @@ extern bool arm64e_compat_checked(memory_object_control_t file, uint64_t at, con
  */
 extern void arm64e_compat_written(memory_object_control_t file, bool ever);
 extern bool arm64e_compat_reading(memory_object_control_t file, uint64_t from, uint64_t bytes);
+/* A file of the shared cache with replaced instructions; between begin and end a piece of it is as on the disk. */
+extern bool arm64e_compat_cache_file(memory_object_control_t file);
+extern void arm64e_compat_cache_begin(memory_object_control_t file, uint64_t from, uint64_t bytes);
+extern void arm64e_compat_cache_end(memory_object_control_t file);
 extern void arm64e_compat_read(memory_object_control_t file);
 
 #endif

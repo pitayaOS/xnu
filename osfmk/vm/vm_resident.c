@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
  */
@@ -7583,6 +7584,24 @@ vm_page_relocate(
 			reusable = TRUE;
 		}
 	}
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * A program's page that may hold instructions replaced by arm64e_compat.c. The new page would hold
+	 * them too, but not vmp_xpmapped, by which vm_fault_internal() knows that it must not be shown as it
+	 * is. It is as on disk otherwise, so it goes, and is read again.
+	 */
+	if (!disconnected && object->code_replaced && m1->vmp_xpmapped && !object->internal && !m1->vmp_dirty && !m1->vmp_precious && !m1->vmp_wpmapped) {
+		extern uint64_t arm64e_moved;
+
+		refmod = pmap_disconnect(VM_PAGE_GET_PHYS_PAGE(m1));
+		disconnected = TRUE;
+		if (!(refmod & VM_MEM_MODIFIED)) {
+			reusable = TRUE;
+			os_atomic_inc(&arm64e_moved, relaxed);
+		}
+	}
+#endif
 
 	if ((m1->vmp_pmapped && !reusable) || m1->vmp_dirty || m1->vmp_precious) {
 		vm_grab_options_t grab_options = VM_PAGE_GRAB_Q_LOCK_HELD;

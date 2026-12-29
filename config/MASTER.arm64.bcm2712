@@ -3,6 +3,9 @@
 # First version: Tanuj Ravi Rao, September 2026, https://github.com/tansanrao/xnu.
 # Changed by Alex Garcia, December 2026; see CREDITS.md.
 #
+# config_img4 is left out: trust_cache_runtime_init() panics without AMFI and AppleImage4. Without it the
+# kernel accepts no trust cache, see kern_trustcache.c.
+#
 # Portions Copyright (c) 1999-2003 Apple Computer, Inc. All Rights
 # Reserved.
 #

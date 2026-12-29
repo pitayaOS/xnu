@@ -47,6 +47,13 @@ SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kext_eor3, CTLFLAG_RD | CTLFLAG_LOCKED,
 extern uint64_t arm64e_written;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_written, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_written, "times it was asked to drop pages of a file with replaced instructions, before somebody wrote or read it");
+extern uint64_t arm64e_shown, arm64e_moved, arm64e_taken_back;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_shown, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_shown, "pages of programs dropped because somebody looks at the file through a mapping");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_moved, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_moved, "such pages dropped where the kernel would have moved them");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_taken_back, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_taken_back, "pages taken from such a mapping, to replace instructions in them again");
 extern uint64_t arm64e_first_pages;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_first_pages, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_first_pages, "first pages of programs that were found right at a start without a hash");
@@ -58,6 +65,17 @@ SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_own, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_own, "of those replaced, in a page of the process's own");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_traps, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_traps, "times a thread stopped at an arm64e instruction that has a replacement");
+extern uint64_t arm64e_cache_reads, arm64e_cache_dropped, arm64e_cache_refused, arm64e_cache_wired, arm64e_cache_left;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_reads, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_cache_reads, "pieces of the shared cache's files that somebody read");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_dropped, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_cache_dropped, "changed pages dropped for such a read");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_refused, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_cache_refused, "replacements that had to wait for such a read");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_wired, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_cache_wired, "changed pages that were wired, so that such a read could not drop them");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_left, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_cache_left, "patches that could not be put back after such a read");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stale, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_stale, "times a thread stopped at an instruction that was replaced already");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_rows, CTLFLAG_RD | CTLFLAG_LOCKED,
@@ -72,6 +90,9 @@ SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_healed, CTLFLAG_RD | CTLFLAG_LOCKED
     &arm64e_stubs_healed, "times a library's stubs were written anew, its page having been dropped");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_refused, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_stubs_refused, "rows for which there was no stub: they are carried out");
+extern uint64_t arm64e_stubs_noroom;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_noroom, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &arm64e_stubs_noroom, "of the refused rows, those with no free address near the program's own code");
 extern uint64_t arm64e_rooms, arm64e_kind[4], arm64e_stubs_left, arm64e_stubs_same;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_same, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_stubs_same, "of the rows, those that got the stub they had before their page was dropped");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stubs_left, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_stubs_left, "times a thread was brought out of a stub before anybody looked at it");

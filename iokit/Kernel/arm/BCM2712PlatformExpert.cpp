@@ -345,7 +345,8 @@ BCM2712PlatformExpert::deleteList(void)
 const char *
 BCM2712PlatformExpert::excludeList(void)
 {
-	return "('chosen', 'cpus', 'defaults', 'options')";
+	/* Not 'cpus': Apple's tracing tools look for a service of that name, with the processors below it. */
+	return "('chosen', 'defaults', 'options')";
 }
 
 #endif /* ARM64_BOARD_CONFIG_BCM2712 */
