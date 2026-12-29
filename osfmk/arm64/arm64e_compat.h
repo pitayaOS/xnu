@@ -40,6 +40,9 @@ extern bool arm64e_kext_fixup(arm_context_t *context);
 struct vnode;
 extern void arm64e_compat_dyld(struct vnode *vnode, uint64_t text, uint64_t end);
 
+/* The current process ends with an error. */
+extern void arm64e_compat_failed(void);
+
 /* Before a program runs, loaded from `start` to `end`: with a64e_stubs, a big one gets room for stubs near its code. */
 extern void arm64e_compat_program(vm_map_t map, uint64_t start, uint64_t end);
 

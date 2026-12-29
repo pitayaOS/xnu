@@ -246,7 +246,7 @@ BCM2712PlatformExpert::start(IOService *provider)
 		/*
 		 * Fallback for an RTC without an answer or power: /chosen/utc-time from the loader.
 		 */
-		const long floor = 1796083200;                  /* 2026-12-01: before that the RTC has lost power */
+		const long floor = 1797552000;                  /* 2026-12-18: before that the RTC has lost power */
 		uint32_t now = 0;
 		bool answers = _mail != 0 && clockRegister(false, 0, &now);
 		_clock = answers && now >= floor;

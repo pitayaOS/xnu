@@ -1662,6 +1662,10 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 			printf("[why] %d %s: %s\n", proc_getpid(p), p->p_name, why);
 		}
 	}
+	if (rv != 0 && p == current_proc()) {
+		extern void arm64e_compat_failed(void);         /* osfmk/arm64/arm64e_compat.h */
+		arm64e_compat_failed();
+	}
 #endif
 
 #if DEVELOPMENT || DEBUG

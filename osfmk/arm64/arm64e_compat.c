@@ -974,11 +974,64 @@ shadow_now(uint64_t window)
 	return true;
 }
 
+/* SLCADisplay's begin_update: ldrb w8, [x, #0x1c8]; tbnz w8, #2; mov x19, #0; mov x21, #0; b */
+static bool
+is_set_aside(const uint32_t *w)
+{
+	return (w[0] & 0xFFFFFC1F) == 0x39472008 && (w[1] == 0x37100088 || w[1] == NOP) && w[2] == 0xD2800013 && w[3] == 0xD2800015 &&
+	       w[4] >> 26 == 5;
+}
+
+/* ca_prepare_begin_window_update: mov x0, x20; bl; cbz w0, +0x18; mov x0, x; mov x1, x20; bl; mov x0, x20; bl */
+static bool
+is_wants_shadow(const uint32_t *w)
+{
+	return w[0] == 0xAA1403E0 && w[1] >> 26 == 0x25 && (w[2] == 0x340000C0 || w[2] == SHADOW_NOW) && (w[3] & 0xFFE0FFFF) == 0xAA0003E0 &&
+	       w[4] == 0xAA1403E1 && w[5] >> 26 == 0x25 && w[6] == 0xAA1403E0 && w[7] >> 26 == 0x25;
+}
+
+/*
+ * Looks for `length` instructions in the pages within 32 KB of `about`, as they move from one macOS
+ * to the next. 0: they are not there, or more than once. Pages that cannot be read are left out.
+ */
+static user_addr_t
+find_code(user_addr_t about, bool (*is_it)(const uint32_t *), unsigned length)
+{
+	const unsigned words = PAGE_SIZE / sizeof(uint32_t), before = length - 1;
+	const size_t size = PAGE_SIZE + before * sizeof(uint32_t);      /* a page, and the end of the one before it */
+	uint32_t *w = kalloc_data(size, Z_WAITOK | Z_ZERO);
+	user_addr_t found = 0;
+	unsigned hits = 0, kept = 0;
+
+	if (w == NULL) {
+		return 0;
+	}
+	for (user_addr_t page = (about - 0x8000) & ~(user_addr_t)PAGE_MASK; page < about + 0x8000; page += PAGE_SIZE) {
+		if (copyin(page, w + before, PAGE_SIZE) != 0) {
+			kept = 0;
+			continue;
+		}
+		for (unsigned k = before - kept; k + length <= before + words; k++) {
+			if (is_it(w + k)) {
+				found = page + k * sizeof(uint32_t) - before * sizeof(uint32_t);
+				hits++;
+			}
+		}
+		memmove(w, w + words, before * sizeof(uint32_t));
+		kept = before;
+	}
+	kfree_data(w, size);
+	return hits == 1 ? found : 0;
+}
+
+static bool metal_check_found;          /* set by software_compositor() */
+
 /*
  * WindowServer 26.5 can render on the CPU, but __WSSystemCanCompositeWithMetal aborts after 30 s
  * without a Metal device. The PACDA at +0x4c in that function traps on first use; the function is
  * then patched to answer no after 4 s. Every program's PACDA leads here: `seconds` and `timeout` say
- * whether it is this function, and the two other places are only looked at if it is.
+ * whether it is this function, and the two other places are only looked for if it is, near where
+ * 26.5 has them.
  *
  * True: another program is here before WindowServer. The PACDA stays, or WindowServer would not trap.
  */
@@ -996,6 +1049,7 @@ software_compositor(user_addr_t pacda)
 	    (a != long_wait && a != 0xD503201F) || (b != to_abort && b != 0xB5000095)) {
 		return false;
 	}
+	metal_check_found = true;
 	/* The words above are read from the program's memory. The patches are for all programs. */
 	if (!current_proc_is_windowserver()) {
 		return true;
@@ -1012,25 +1066,48 @@ software_compositor(user_addr_t pacda)
 	 * stale. With this branch in begin_update removed, everything out of date in a buffer is
 	 * redrawn.
 	 */
-	const user_addr_t set_aside = pacda + 0x1C79C8;
-	const uint32_t load = 0x394722E8, if_copied = 0x37100088;       /* ldrb w8, [x23, #0x1c8]; tbnz w8, #2 */
+	static bool told_buffers, told_shadow;
+	const uint32_t if_copied = 0x37100088;                          /* tbnz w8, #2 */
+	user_addr_t place = pacda + 0x1C79C8, at = find_code(place, is_set_aside, 5);
 
-	if (copyin_atomic32(set_aside - 4, &a) == 0 && copyin_atomic32(set_aside, &b) == 0 && a == load && b == if_copied &&
-	    patch(set_aside, if_copied, 0xD503201F)) {
-		printf("arm64e: WindowServer draws each buffer in full\n");
+	if (at == 0) {
+		if (!told_buffers) {
+			told_buffers = true;
+			printf("arm64e: WindowServer's drawing code was not found: old pictures can stay on the screen\n");
+		}
+	} else if (copyin_atomic32(at + 4, &a) == 0 && a == if_copied && patch(at + 4, if_copied, NOP)) {
+		printf("arm64e: WindowServer draws each buffer in full (code %lld bytes from 26.5's place)\n", (int64_t)(at + 4 - place));
 	}
 	/*
 	 * A window drawn in layers gets a new shadow, made from the whole window, on every change
 	 * (wants_inefficient_ca_shadow). The branch on that in ca_prepare_begin_window_update
 	 * becomes an undefined instruction, handled with shadow_now().
 	 */
-	const user_addr_t wants_shadow = pacda - 0x11D010;
-
-	if (copyin_atomic32(wants_shadow, &a) == 0 && a == 0x340000C0 &&       /* cbz w0, +0x18 */
-	    patch(wants_shadow, 0x340000C0, SHADOW_NOW)) {
-		printf("arm64e: WindowServer makes a window's shadow anew once a second at most\n");
+	place = pacda - 0x11D010;
+	at = find_code(place, is_wants_shadow, 8);
+	if (at == 0) {
+		if (!told_shadow) {
+			told_shadow = true;
+			printf("arm64e: WindowServer's shadow code was not found: windows are drawn more slowly\n");
+		}
+	} else if (copyin_atomic32(at + 8, &a) == 0 && a == 0x340000C0 &&      /* cbz w0, +0x18 */
+	    patch(at + 8, 0x340000C0, SHADOW_NOW)) {
+		printf("arm64e: WindowServer makes a window's shadow anew once a second at most (code %lld bytes from 26.5's place)\n",
+		    (int64_t)(at + 8 - place));
 	}
 	return false;
+}
+
+/* The current process ends with an error. A WindowServer that software_compositor() does not know aborts after 30 s. */
+void
+arm64e_compat_failed(void)
+{
+	static bool told;
+
+	if (!windowserver_has_metal && !metal_check_found && !told && current_proc_is_windowserver()) {
+		told = true;
+		printf("arm64e: WindowServer ended, and its Metal check was not recognised in this macOS\n");
+	}
 }
 
 /* What replacement() gives: another core may have replaced the word since the trap. */
