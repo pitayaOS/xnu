@@ -2315,11 +2315,7 @@ reset_osvariant_status(void)
 }
 
 extern void commpage_update_dyld_flags(uint64_t);
-#if defined(ARM64_BOARD_CONFIG_BCM2712)
-TUNABLE_WRITEABLE(uint64_t, dyld_flags, "dyld_flags", 0x9);
-#else
 TUNABLE_WRITEABLE(uint64_t, dyld_flags, "dyld_flags", 0);
-#endif
 
 STATIC int
 sysctl_dyld_flags(__unused struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)

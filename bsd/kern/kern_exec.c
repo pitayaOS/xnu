@@ -7067,6 +7067,31 @@ exec_add_entropy_key(struct image_params *imgp,
  */
 #if (DEVELOPMENT || DEBUG)
 extern uint64_t dyld_flags;
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#define DYLD_FORCE_CUSTOMER_CACHE 0x1
+#define DYLD_SKIP_IGNITION 0x8
+/*
+ * In launchd dyld runs ignition, which mounts the cryptex with the shared cache. Without a cryptex ignition stops the
+ * start, so it is skipped if the system volume has the cache itself. The root volume can change between two launchds.
+ */
+static uint64_t
+dyld_flags_for_launchd(void)
+{
+	uint64_t flags = 0;
+	vnode_t cache = NULLVP;
+
+	if (PE_parse_boot_argn("dyld_flags", &flags, sizeof(flags))) {
+		return dyld_flags;
+	}
+	if (vnode_lookup("/System/Library/dyld/dyld_shared_cache_arm64e", 0, &cache, vfs_context_kernel()) == 0) {
+		vnode_put(cache);
+		flags = DYLD_FORCE_CUSTOMER_CACHE | DYLD_SKIP_IGNITION;
+	}
+	printf("launchd: the shared cache is %s\n", flags != 0 ? "on the system volume" : "left to ignition");
+	return flags;
+}
+#endif
 #endif
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
@@ -7251,9 +7276,17 @@ exec_add_apple_strings(struct image_params *imgp,
 		imgp->ip_applec++;
 	}
 #if (DEVELOPMENT || DEBUG)
-	if (dyld_flags) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* Also passed if 0: otherwise dyld keeps the flags that the launchd before left in the commpage. */
+	const bool is_launchd = task_pid(task) == 1;
+	const uint64_t flags = is_launchd ? dyld_flags_for_launchd() : dyld_flags;
+	if (flags != 0 || is_launchd) {
+#else
+	const uint64_t flags = dyld_flags;
+	if (flags) {
+#endif
 		char dyld_flags_string[strlen(DYLD_FLAGS_KEY) + HEX_STR_LEN + 1];
-		snprintf(dyld_flags_string, sizeof(dyld_flags_string), DYLD_FLAGS_KEY "0x%llx", dyld_flags);
+		snprintf(dyld_flags_string, sizeof(dyld_flags_string), DYLD_FLAGS_KEY "0x%llx", flags);
 		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(dyld_flags_string), UIO_SYSSPACE, FALSE);
 		if (error) {
 			goto bad;

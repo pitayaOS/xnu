@@ -352,16 +352,18 @@ BCM2712PlatformExpert::excludeList(void)
 {
 	/* Not 'cpus': Apple's tracing tools look for a service of that name, with the processors below it. */
 	/*
-	 * 'defaults' only in Recovery, where the installer needs the AP nonce driver that matches it. AppleImage4 matches it
-	 * too and then waits for an IOAESAccelerator, which this board does not have: the registry stays busy.
+	 * 'defaults' only in Recovery and for a macOS that starts from the BaseSystem image, as Apple's installer sets it up.
+	 * The installer needs the AP nonce driver that matches it, and ignition needs AppleImage4, which matches it too.
+	 * AppleImage4 then waits for an IOAESAccelerator: without a driver of that class the registry stays busy.
 	 */
 	DTEntry chosen;
-	const char *environment;
+	const char *text;
 	unsigned int size;
 
 	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
-	    SecureDTGetProperty(chosen, "osenvironment", (const void **)&environment, &size) == kSuccess &&
-	    size >= sizeof("recoveryos") && strncmp(environment, "recoveryos", sizeof("recoveryos")) == 0) {
+	    ((SecureDTGetProperty(chosen, "osenvironment", (const void **)&text, &size) == kSuccess &&
+	    size >= sizeof("recoveryos") && strncmp(text, "recoveryos", sizeof("recoveryos")) == 0) ||
+	    (SecureDTGetProperty(chosen, "boot-objects-path", (const void **)&text, &size) == kSuccess && size > 1))) {
 		return "('chosen', 'options')";
 	}
 	return "('chosen', 'defaults', 'options')";
