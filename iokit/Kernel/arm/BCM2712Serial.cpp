@@ -54,7 +54,7 @@ BCM2712Serial::start(IOService *provider)
 	    serial_irq_enable(SERIAL_PL011_UART) != KERN_SUCCESS) {
 		provider->unregisterInterrupt(0);
 		installed = false;
-		IOLog("BCM2712Serial: RX IRQ unavailable, using console polling\n");
+		printf("BCM2712Serial: RX IRQ unavailable, using console polling\n");
 	} else {
 		IOLog("BCM2712Serial: PL011 RX/timeout IRQ ready\n");
 	}

@@ -880,24 +880,22 @@ vprintf_internal(const char *fmt, va_list ap_in, void *caller)
 	if (fmt) {
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 		/*
-		 * Two messages that Apple's kexts print endlessly go to the log only. Both start
-		 * with "%s:%d: ", with the function name as the first argument.
+		 * Two messages that Apple's kexts print endlessly go to the log only: print_unknown_ioctl()
+		 * and the statistics of APFS's tx_flush(). Both start with "%s:%d: ", with the function name
+		 * as the first argument.
 		 */
 		if (fmt[0] == '%' && fmt[1] == 's' && fmt[2] == ':') {
 			va_list peek;
 			va_copy(peek, ap_in);
 			const char *function = va_arg(peek, const char *);
 			va_end(peek);
-			if (function != NULL && (strcmp(function, "print_unknown_ioctl") == 0 || strcmp(function, "tx_flush") == 0)) {
+			if (function != NULL && (strcmp(function, "print_unknown_ioctl") == 0 || (strcmp(function, "tx_flush") == 0 && strnstr(fmt, "tx stats", 64) != NULL))) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
 				os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, ap_in, caller);
 #pragma clang diagnostic pop
 				return 0;
 			}
-		}
-		if (strncmp(fmt, "AMFI: [non-fatal]", 17) == 0) {
-			return 0;
 		}
 #endif
 		struct console_printbuf_state info_data;

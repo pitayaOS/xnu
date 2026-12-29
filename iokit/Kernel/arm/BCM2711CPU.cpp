@@ -91,6 +91,11 @@ readDataProperty(IOService *provider, const char *name, void *value,
 bool
 BCM2711CPU::start(IOService *provider)
 {
+	/* cpus= and cpumask= can leave out cores that the device tree has. */
+	if (readDataProperty(provider, "reg", &physicalID, sizeof(physicalID)) &&
+	    ml_get_cpu_number(physicalID) < 0) {
+		return false;
+	}
 	if (!super::start(provider)) {
 		return false;
 	}

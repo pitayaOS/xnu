@@ -47,6 +47,7 @@ static _Atomic uint64_t serial_keyboard_polls;
 static _Atomic bool serial_keyboard_started;
 static thread_t serial_keyboard_thread;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2711)
 void
 serial_keyboard_stats(uint64_t *polls, uint64_t *runtime_us)
 {
@@ -58,6 +59,7 @@ serial_keyboard_stats(uint64_t *polls, uint64_t *runtime_us)
 		*runtime_us = (uint64_t)system.seconds * 1000000 + system.microseconds;
 	}
 }
+#endif
 #endif
 
 extern void cons_cinput(char ch);               /* The BSD routine that gets characters */

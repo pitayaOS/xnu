@@ -750,12 +750,14 @@ serial_rx_irq_disable(void)
 	thread_wakeup((event_t)serial_keyboard_poll);
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM2711)
 void
 serial_rx_irq_stats(uint64_t *interrupts, uint64_t *errors)
 {
 	*interrupts = os_atomic_load(&pl011_rx_interrupts, relaxed);
 	*errors = os_atomic_load(&pl011_rx_errors, relaxed);
 }
+#endif
 
 static void
 pl011_uart_init(void)

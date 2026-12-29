@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <machine/asm.h>
 #include <arm64/exception_asm.h>
@@ -870,6 +871,41 @@ LEXT(_copyout_atomic64)
 	mov		x0, #0
 	POP_FRAME
 	ARM64_STACK_EPILOG EXT(_copyout_atomic64)
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * int _copyin_atomic16(const user_addr_t src, uint16_t *dst)
+ */
+	.text
+	.align 2
+	.globl EXT(_copyin_atomic16)
+LEXT(_copyin_atomic16)
+	COPYIO_STACK_PROLOG
+	PUSH_FRAME
+	COPYIO_RECOVER_RANGE 1f
+	ldrh	w8, [x0]
+1:
+	strh	w8, [x1]
+	mov		x0, #0
+	POP_FRAME
+	ARM64_STACK_EPILOG EXT(_copyin_atomic16)
+
+/*
+ * int _copyout_atomic16(uint16_t u16, user_addr_t dst)
+ */
+	.text
+	.align 2
+	.globl EXT(_copyout_atomic16)
+LEXT(_copyout_atomic16)
+	COPYIO_STACK_PROLOG
+	PUSH_FRAME
+	COPYIO_RECOVER_RANGE 1f
+	strh	w0, [x1]
+1:
+	mov		x0, #0
+	POP_FRAME
+	ARM64_STACK_EPILOG EXT(_copyout_atomic16)
+#endif /* ARM64_BOARD_CONFIG_BCM2712 */
 
 /*
  * int _bcopyout(const char *src, user_addr_t dst, vm_size_t len)

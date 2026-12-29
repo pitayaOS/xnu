@@ -1230,7 +1230,7 @@ cpu_machine_idle_init(boolean_t from_boot)
 #if !CONFIG_SPTM
 		ResetHandlerData.assist_reset_handler = 0;
 		ResetHandlerData.cpu_data_entries = ml_static_vtop((vm_offset_t)CpuDataEntries);
-#if defined(BCM2712)
+#if defined(ARM64_BOARD_CONFIG_BCM)
 		/* The low reset vector reads this with the MMU and the caches off. */
 		flush_dcache((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData), FALSE);
 #endif

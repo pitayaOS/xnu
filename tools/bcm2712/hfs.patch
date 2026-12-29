@@ -1,4 +1,5 @@
-Build HFS+ into the kernel without its kext, content protection or compression.
+Build HFS+ into the kernel without its kext and content protection. Without HFS_COMPRESSION,
+compressed files cannot be opened.
 
 Source: https://github.com/tansanrao/hfs commit 52c2f1626bed
 License: APSL-2.0
@@ -175,10 +176,23 @@ index bac1a80..78630e1 100644
  
  
 diff --git a/core/hfs_vnops.c b/core/hfs_vnops.c
-index cd5a56a..c52d72b 100644
+index cd5a56a..064ced0 100644
 --- a/core/hfs_vnops.c
 +++ b/core/hfs_vnops.c
-@@ -1349,6 +1349,7 @@ hfs_set_bsd_flags(struct hfsmount *hfsmp, struct cnode *cp,
+@@ -501,6 +501,12 @@ hfs_vnop_open(struct vnop_open_args *ap)
+ 			}
+ 		}
+ 	}
++#else
++	if (!vnode_isdir(vp) && !VNODE_IS_RSRC(vp)) {
++		error = check_for_dataless_file(vp, NAMESPACE_HANDLER_READ_OP);
++		if (error)
++			return error;
++	}
+ #endif
+ 
+ 	/*
+@@ -1349,6 +1355,7 @@ hfs_set_bsd_flags(struct hfsmount *hfsmp, struct cnode *cp,
  int
  hfs_vnop_setattr(struct vnop_setattr_args *ap)
  {
@@ -186,7 +200,7 @@ index cd5a56a..c52d72b 100644
  	struct vnode_attr *vap = ap->a_vap;
  	struct vnode *vp = ap->a_vp;
  	struct cnode *cp = NULL;
-@@ -1363,7 +1364,7 @@ hfs_vnop_setattr(struct vnop_setattr_args *ap)
+@@ -1363,7 +1370,7 @@ hfs_vnop_setattr(struct vnop_setattr_args *ap)
  	orig_ctime = VTOC(vp)->c_ctime;
  	
  #if HFS_COMPRESSION
@@ -195,7 +209,7 @@ index cd5a56a..c52d72b 100644
  	/*
  	 we call decmpfs_update_attributes even if the file is not compressed
  	 because we want to update the incoming flags if the xattrs are invalid
-@@ -2726,7 +2727,10 @@ hfs_vnop_mmap(struct vnop_mmap_args *ap)
+@@ -2726,7 +2733,10 @@ hfs_vnop_mmap(struct vnop_mmap_args *ap)
  	if (VNODE_IS_RSRC(vp)) {
  		/* allow pageins of the resource fork */
  	} else {
@@ -207,7 +221,7 @@ index cd5a56a..c52d72b 100644
  
  		if (!compressed && (cp->c_bsdflags & UF_COMPRESSED)) {
  			error = check_for_dataless_file(vp, NAMESPACE_HANDLER_READ_OP);
-@@ -5713,8 +5717,11 @@ hfs_vnop_readdir(struct vnop_readdir_args *ap)
+@@ -5713,8 +5723,11 @@ hfs_vnop_readdir(struct vnop_readdir_args *ap)
  		return (EINVAL);
  
  	if (VTOC(vp)->c_bsdflags & UF_COMPRESSED) {

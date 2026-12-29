@@ -60,7 +60,6 @@ public:
 	IOReturn disableInterrupt(IOService *, int) APPLE_KEXT_OVERRIDE;
 	IOReturn causeInterrupt(IOService *, int) APPLE_KEXT_OVERRIDE;
 	IOReturn setPending(IOService *, int, bool);
-	IOReturn getPending(IOService *, int, bool *);
 };
 
 #endif

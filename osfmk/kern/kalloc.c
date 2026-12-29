@@ -1696,10 +1696,10 @@ kalloc_type_init_sig_eq(
 }
 
 #ifndef __BUILDING_XNU_LIB_UNITTEST__
-#define KT_ZONES_FOR_SIZE_SIZE 80 /* BCM2712: fewer types, more zones per size */
+#define KT_ZONES_FOR_SIZE_SIZE 80 /* fewer types, as on the BCM2711, give more zones per size */
 #else /* __BUILDING_XNU_LIB_UNITTEST__ */
 /* different init sequence in unit-test requires a bigger buffer in the kalloc zones initialization */
-#define KT_ZONES_FOR_SIZE_SIZE 80 /* BCM2712: fewer types, more zones per size */
+#define KT_ZONES_FOR_SIZE_SIZE 80 /* fewer types, as on the BCM2711, give more zones per size */
 #endif /* __BUILDING_XNU_LIB_UNITTEST__ */
 
 __startup_func

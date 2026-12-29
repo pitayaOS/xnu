@@ -1273,6 +1273,11 @@ IODTResolveAddressCell( IORegistryEntry * startEntry,
 		}
 
 		parent = regEntry->copyParentEntry( gIODTPlane );
+		if (NULL == parent) {
+			/* Not attached to the plane yet: there is nothing to translate the address with. */
+			ok = false;
+			break;
+		}
 		IODTGetCellCounts( parent, &sizeCells, &addressCells );
 
 		if ((propLen = prop->getLength())) {

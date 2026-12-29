@@ -40,10 +40,9 @@ Source License 2.0, in [APPLE_LICENSE](APPLE_LICENSE), except where a file says 
 
 <https://github.com/blacktop/darwin-xnu-build>. `tools/bcm2712/build.sh` is based on the `build.sh` there.
 Also from that project are `EXTERNAL_HEADERS/iBoot/boot_args_abi.h` and the changes for building
-outside Apple in `bsd/sys/make_symbol_aliasing.sh`, `libsyscall/Libsyscall.xcconfig`, `makedefs/MakeInc.cmd`,
-`makedefs/MakeInc.def`, `makedefs/MakeInc.kernel`, `makedefs/MakeInc.san`, `osfmk/arm64/proc_reg.h`,
-`osfmk/arm64/sptm/pmap/pmap_data.c`, `osfmk/arm64/sptm/pmap/pmap_data.h`,
-`osfmk/vm/vm_shared_region.c` and `pexpert/pexpert/arm64/VMAPPLE.h`.
+outside Apple in `bsd/sys/make_symbol_aliasing.sh`, `makedefs/MakeInc.cmd`, `makedefs/MakeInc.def`,
+`makedefs/MakeInc.kernel`, `osfmk/arm64/proc_reg.h`, `osfmk/vm/vm_shared_region.c` and
+`pexpert/pexpert/arm64/VMAPPLE.h`.
 
     MIT License
 

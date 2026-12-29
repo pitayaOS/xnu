@@ -238,6 +238,7 @@ bcm2711_gic_set_ipi_handler(ipi_handler_t handler)
 	}
 }
 
+/* In the non-secure view GICD_IGROUPR reads as 0 and GICC_CTLR has only bit 0 of the three written. */
 void
 bcm2711_gic_validate_cpu(void)
 {
@@ -246,13 +247,12 @@ bcm2711_gic_validate_cpu(void)
 	uint32_t required = (1U << BCM2711_GIC_IPI) | (1U << BCM2711_GIC_TIMER);
 	if (cpu >= BCM2711_GIC_MAX_CPUS || target == 0 || (target & (target - 1)) ||
 	    target != os_atomic_load(&gic_targets[cpu], acquire) ||
-	    (gic_read32(gic_distributor_base, GICD_IGROUPR) & required) != required ||
 	    (gic_read32(gic_distributor_base, GICD_ISENABLER) & required) != required ||
 	    *(volatile uint8_t *)(gic_distributor_base + GICD_IPRIORITYR) != 0x40 ||
 	    *(volatile uint8_t *)(gic_distributor_base + GICD_IPRIORITYR + BCM2711_GIC_TIMER) != 0x60 ||
 	    (gic_read32(gic_distributor_base, GICD_ICFGR + 4) & (2U << 22)) != 0 ||
 	    (gic_read32(gic_cpu_interface_base, GICC_PMR) & 0xf0) != 0xf0 ||
-	    (gic_read32(gic_cpu_interface_base, GICC_CTLR) & 0x607) != 7 ||
+	    (gic_read32(gic_cpu_interface_base, GICC_CTLR) & 1U) != 1U ||
 	    gic_read32(gic_cpu_interface_base, GICC_BPR) > 3) {
 		panic("BCM2711: invalid banked GIC state on CPU %u target 0x%x", cpu, target);
 	}

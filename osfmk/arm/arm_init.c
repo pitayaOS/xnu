@@ -647,7 +647,7 @@ arm_init(
 #endif
 #endif
 
-#if defined(BCM2712)
+#if defined(ARM64_BOARD_CONFIG_BCM)
 	/* start_cpu reads these globals before enabling its MMU and data cache. */
 	flush_dcache((vm_offset_t)&const_boot_args, sizeof(const_boot_args), FALSE);
 	flush_dcache((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep), FALSE);

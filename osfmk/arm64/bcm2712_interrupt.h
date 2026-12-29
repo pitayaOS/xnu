@@ -46,14 +46,6 @@ struct bcm2712_irq_spec {
 	uint32_t cpu;        /* logical CPU; SPI target or PPI bank */
 };
 
-struct bcm2712_gic_stats {
-	uint64_t timer[BCM2712_GIC_MAX_CPUS];
-	uint64_t ipi[BCM2712_GIC_MAX_CPUS];
-	uint64_t spurious;
-	uint64_t unowned;
-	uint32_t validated_cpus;
-};
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -65,15 +57,9 @@ int64_t bcm2712_psci_cpu_on(uint64_t physical_cpu, uint64_t entry,
     uint64_t context);
 int64_t bcm2712_psci_system_reset(void);
 int64_t bcm2712_psci_system_off(void);
-uint32_t bcm2712_gic_ipi_seen_mask(void);
 uint32_t bcm2712_gic_intid_count(void);
 uint32_t bcm2712_gic_current_cpu(void);
-void bcm2712_gic_get_stats(struct bcm2712_gic_stats *);
 void bcm2712_gic_validate_cpu(void);
-#if DEVELOPMENT || DEBUG
-void bcm2712_irq_test_bind_cpu(int cpu);
-void bcm2712_irq_test_local_timer(void);
-#endif
 
 /* Installed once, never removed. */
 typedef bool (*bcm2712_irq_dispatch_t)(void *, uint32_t);
@@ -84,8 +70,6 @@ bool bcm2712_gic_configure(const struct bcm2712_irq_spec *);
 void bcm2712_gic_mask(uint32_t);
 void bcm2712_gic_unmask(uint32_t);
 void bcm2712_gic_set_pending(uint32_t, bool);
-bool bcm2712_gic_is_pending(uint32_t);
-bool bcm2712_gic_is_enabled(uint32_t);
 
 #ifdef __cplusplus
 }

@@ -743,7 +743,11 @@ log_stack_execution_failure(addr64_t vaddr, vm_prot_t prot)
  * 2	- unthrottled logging of unexpected unnesting events
  * 3+	- unthrottled logging of all unnesting events
  */
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+int shared_region_unnest_logging = 0;   /* every process unnests part of the shared region */
+#else
 int shared_region_unnest_logging = 1;
+#endif
 
 SYSCTL_INT(_vm, OID_AUTO, shared_region_unnest_logging, CTLFLAG_RW | CTLFLAG_LOCKED,
     &shared_region_unnest_logging, 0, "");
@@ -819,11 +823,6 @@ log_unnest_badness(
 	boolean_t       is_nested_map,
 	vm_map_offset_t lowest_unnestable_addr)
 {
-#if defined(ARM64_BOARD_CONFIG_BCM2712)
-	/* Every process unnests part of the shared region. */
-	(void)m; (void)s; (void)e;
-	return;
-#endif
 	struct timeval  tv;
 
 	if (shared_region_unnest_logging == 0) {

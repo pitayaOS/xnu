@@ -65,13 +65,8 @@ static _Atomic(ipi_handler_t) gic_ipi_handler;
 static _Atomic(bcm2712_irq_dispatch_t) gic_dispatch;
 static void *gic_dispatch_target;
 static uint32_t gic_intids;
-static _Atomic uint32_t gic_ipi_seen;
 static _Atomic uint32_t gic_validated;
 static _Atomic uint32_t gic_targets[BCM2712_GIC_MAX_CPUS];
-static _Atomic uint64_t gic_timer_count[BCM2712_GIC_MAX_CPUS];
-static _Atomic uint64_t gic_ipi_count[BCM2712_GIC_MAX_CPUS];
-static _Atomic uint64_t gic_spurious;
-static _Atomic uint64_t gic_unowned;
 
 static inline uint32_t
 gic_read32(vm_offset_t base, vm_offset_t offset)
@@ -108,20 +103,6 @@ void
 bcm2712_gic_set_pending(uint32_t intid, bool pending)
 {
 	gic_bit_write(pending ? GICD_ISPENDR : GICD_ICPENDR, intid);
-}
-
-bool
-bcm2712_gic_is_pending(uint32_t intid)
-{
-	return (gic_read32(gic_distributor_base, GICD_ISPENDR + (intid / 32) * 4) &
-	       (1U << (intid % 32))) != 0;
-}
-
-bool
-bcm2712_gic_is_enabled(uint32_t intid)
-{
-	return (gic_read32(gic_distributor_base, GICD_ISENABLER + (intid / 32) * 4) &
-	       (1U << (intid % 32))) != 0;
 }
 
 bool
@@ -171,7 +152,6 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 	uint32_t cpu = bcm2712_gic_current_cpu();
 
 	if (intid == 1023) {
-		os_atomic_inc(&gic_spurious, relaxed);
 		return; /* 1023 takes no EOI. */
 	}
 	if (intid >= BCM2712_GIC_MAX_INTIDS || intid >= gic_intids) {
@@ -179,7 +159,6 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 		panic("BCM2712: invalid/special GIC IAR 0x%x on CPU %u", iar, cpu);
 	}
 	if (intid == BCM2712_GIC_TIMER) {
-		os_atomic_inc(&gic_timer_count[cpu], relaxed);
 		getCpuDatap()->cpu_decrementer = (uint32_t)-1;
 		rtclock_intr(TRUE);
 	} else if (intid == BCM2712_GIC_IPI) {
@@ -187,8 +166,6 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 		if (handler == NULL) {
 			panic("BCM2712: IPI arrived before handler registration");
 		}
-		os_atomic_inc(&gic_ipi_count[cpu], relaxed);
-		os_atomic_or(&gic_ipi_seen, 1U << cpu, relaxed);
 		handler();
 	} else {
 		bcm2712_irq_dispatch_t dispatch = os_atomic_load(&gic_dispatch, acquire);
@@ -202,31 +179,12 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 				bcm2712_gic_set_pending(intid, false);
 				panic("BCM2712: unowned INTID %u before IOKit dispatch", intid);
 			} /* The IOKit dispatch has masked it already. */
-			os_atomic_inc(&gic_unowned, relaxed);
 		}
 	}
 
 	/* Complete peripheral stores before EOI; preserve SGI source-CPU bits. */
 	gic_sync();
 	gic_write32(gic_cpu_interface_base, GICC_EOIR, iar);
-}
-
-uint32_t
-bcm2712_gic_ipi_seen_mask(void)
-{
-	return os_atomic_load(&gic_ipi_seen, relaxed);
-}
-
-void
-bcm2712_gic_get_stats(struct bcm2712_gic_stats *stats)
-{
-	for (unsigned int cpu = 0; cpu < BCM2712_GIC_MAX_CPUS; cpu++) {
-		stats->timer[cpu] = os_atomic_load(&gic_timer_count[cpu], relaxed);
-		stats->ipi[cpu] = os_atomic_load(&gic_ipi_count[cpu], relaxed);
-	}
-	stats->spurious = os_atomic_load(&gic_spurious, relaxed);
-	stats->unowned = os_atomic_load(&gic_unowned, relaxed);
-	stats->validated_cpus = os_atomic_load(&gic_validated, acquire);
 }
 
 void
@@ -385,40 +343,6 @@ bcm2712_psci_system_off(void)
 {
 	return bcm2712_psci_call(PSCI_SYSTEM_OFF, 0, 0, 0);
 }
-
-#if DEVELOPMENT || DEBUG
-static void
-bcm2712_irq_test_timer_done(timer_call_param_t arg, __unused timer_call_param_t unused)
-{
-	_Atomic bool *done = arg;
-	os_atomic_store(done, true, release);
-	thread_wakeup((event_t)done);
-}
-
-void
-bcm2712_irq_test_local_timer(void)
-{
-	timer_call_data_t call;
-	_Atomic bool done = false;
-	uint64_t deadline;
-	clock_interval_to_deadline(10, NSEC_PER_MSEC, &deadline);
-	timer_call_setup(&call, bcm2712_irq_test_timer_done, &done);
-	assert_wait((event_t)&done, THREAD_UNINT);
-	timer_call_enter(&call, deadline, TIMER_CALL_LOCAL | TIMER_CALL_SYS_CRITICAL);
-	thread_block(THREAD_CONTINUE_NULL);
-	assert(os_atomic_load(&done, acquire));
-	timer_call_cancel(&call);
-}
-#endif
-
-#if DEVELOPMENT || DEBUG
-void
-bcm2712_irq_test_bind_cpu(int cpu)
-{
-	thread_bind(cpu < 0 ? PROCESSOR_NULL : processor_array[cpu]);
-	thread_block(THREAD_CONTINUE_NULL);
-}
-#endif
 
 void ml_enable_monitor(void) {}
 boolean_t ml_device_is_prod_fused(void) { return FALSE; }

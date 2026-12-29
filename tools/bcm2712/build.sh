@@ -200,9 +200,10 @@ build_bearssl() {
 
 # Linked into the kernel for an HFS+ RAM disk as root.
 build_hfs() {
-	local f component rename=()
+	local f component rename=() compression=1
+	[ "$board" = BCM2712 ] || compression=0      # its kernel has no fs_compression
 	local flags=(-nostdinc -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DPRIVATE "-DARM64_BOARD_CONFIG_$board"
-		-DCONFIG_HFS_STATIC=1 -DHFS_COMPRESSION=0 -DFIFO=0 -DQUOTA=0 -DNAMEDSTREAMS=0 -DCONFIG_HFS_DIRLINK=0
+		-DCONFIG_HFS_STATIC=1 "-DHFS_COMPRESSION=$compression" -DFIFO=0 -DQUOTA=0 -DNAMEDSTREAMS=0 -DCONFIG_HFS_DIRLINK=0
 		-DCONFIG_SEARCHFS=0 -DCONFIG_PROTECT=0 -UTARGET_OS_OSX -DTARGET_OS_OSX=0 -DTARGET_OS_IPHONE=0
 		-I"$src/hfs/core")
 	local headers=() platform=(-DXNU_PLATFORM_MacOSX -DXNU_TARGET_OS_OSX=1)

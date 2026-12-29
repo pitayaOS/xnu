@@ -1232,6 +1232,14 @@ void
 vcputc_options(char c, __unused bool poll)
 {
 	if (gc_initialized && gc_enabled) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		/* In a panic the core that holds the lock may be stopped. The serial port has the text. */
+		if (poll) {
+			if (!lck_ticket_lock_try(&vcputc_lock, &vconsole_lck_grp)) {
+				return;
+			}
+		} else
+#endif
 		VCPUTC_LOCK_LOCK();
 		if (gc_enabled) {
 			gc_hide_cursor(gc_x, gc_y);

@@ -197,9 +197,9 @@ BCM2712PlatformExpert::callPlatformFunction(const OSSymbol *name, bool wait, voi
 			for (auto &refused : _mailRefused) {
 				if (OSCompareAndSwap(0, tag == 0 ? ~0u : tag, &refused)) {
 					if (tag == PiFirmware::kMonitorTag) {
-						IOLog("BCM2712: a driver's message to the firmware was refused, tag 0x%08x, %u words\n", tag, count);
+						printf("BCM2712: a driver's message to the firmware was refused, tag 0x%08x, %u words\n", tag, count);
 					} else {
-						IOLog("BCM2712: a driver's message to the firmware was refused, tag 0x%08x, %u words, the first 0x%x\n", tag, count, words[0]);
+						printf("BCM2712: a driver's message to the firmware was refused, tag 0x%08x, %u words, the first 0x%x\n", tag, count, words[0]);
 					}
 					break;
 				} else if (refused == (tag == 0 ? ~0u : tag)) {
@@ -297,7 +297,7 @@ BCM2712PlatformExpert::haltRestart(unsigned int type)
 	/* Halting through the superclass ends in the "Halt/Restart Timed Out" panic after 30 s. */
 	if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU) {
 		int64_t error = bcm2712_psci_system_off();
-		IOLog("BCM2712PlatformExpert: PSCI system off failed: %lld\n",
+		printf("BCM2712PlatformExpert: PSCI system off failed: %lld\n",
 		    error);
 		return -1;
 	}
@@ -307,7 +307,7 @@ BCM2712PlatformExpert::haltRestart(unsigned int type)
 	}
 
 	int64_t result = bcm2712_psci_system_reset();
-	IOLog("BCM2712PlatformExpert: PSCI system reset failed: %lld\n",
+	printf("BCM2712PlatformExpert: PSCI system reset failed: %lld\n",
 	    result);
 	return -1;
 }

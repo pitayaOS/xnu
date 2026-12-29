@@ -11,7 +11,8 @@ Based on [Tanuj Ravi Rao's port](https://github.com/tansanrao/xnu); see [CREDITS
 
 Development builds boot macOS 26.5 (25F71) to the desktop on all four cores, with Apple's unmodified
 kexts. Tested on three boards, steppings C1 and D0. This tree is a cleaned-up version of those builds.
-Its DEVELOPMENT kernel has been booted to the desktop on one board (stepping C1).
+Its DEVELOPMENT kernel has been booted to the desktop once, on one board (stepping D0), and the kernel
+of the version before it on another (stepping C1).
 
 You also need:
 
@@ -35,11 +36,17 @@ Known limitations:
   (`cat` checked on a Raspberry Pi, the others in QEMU). Programs that map its files see the
   instructions that the kernel has replaced in memory; `rsync` stops with an error and makes no copy.
   The files on the disk do not change. How Time Machine and Apple's installer read them is not known.
+- A program that maps another program's file before that one's very first start can see replaced
+  instructions in it. `rsync` can, if it is copying the file at that moment.
+- **Swap** is written to the disk unencrypted, although `sysctl vm.swapusage` says "encrypted".
+- The **seal of the system volume** is not checked at startup.
 - **Do not update macOS.** The kernel accepts no trust caches, and in QEMU Apple's installer ended with an
   error.
 - After a program has read `/usr/lib/dyld`, for a copy or a checksum, program starts can stay about 15 %
   slower until the next restart. `a64e_dyld=1` avoids that.
 - **`dtrace`** is not built in.
+- HFS+ and pthread support are built in. With Apple's `HFS.kext` or `pthread.kext` in the kernel
+  collection, the kernel panics at startup.
 - A **RELEASE** kernel builds but does not boot macOS: in QEMU it stops before `launchd` starts.
 - macOS 27 and other boards with the BCM2712 are untested.
 - The Raspberry Pi 4 (BCM2711) kernel builds but has never been booted here.
@@ -55,6 +62,15 @@ In the first version of this tree (`68a0e580f`):
   wrong pages, also those made by `cp` or `cat`.
 - The serial console's output could stop for good. After more input the kernel panicked.
 - `fs_usage`, `sc_usage` and `ktrace` ended with "Invalid argument".
+- Compressed files on HFS+ disks looked empty, and `cp` made empty copies of them.
+- `cpus=` with fewer than four cores, and `cpumask=`, made the kernel panic at startup.
+- A fault of the hardware random number generator made the kernel panic.
+- The text of a panic could be missing on the serial port while the console was also on the screen.
+- Programs that use `ldapur` or `stlur` at an unaligned address were ended.
+- The two versions before this one did not protect the system code that all programs share in memory
+  well enough: a program could change it for the others. Please do not use them any more. The new
+  protection was checked by reading the code and by normal starts, not by a test that tries to get
+  around it.
 
 ## Building
 

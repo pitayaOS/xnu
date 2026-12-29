@@ -66,15 +66,28 @@ static void rng_write(void *cookie, unsigned offset, uint32_t value)
 void bcm2712_entropy_start(void)
 {
     vm_offset_t base = ml_io_map(0x107d208000ULL, 0x28);
-    if (!base) panic("BCM2712 RNG200 mapping failed");
+    if (!base) {
+        printf("BCM2712 RNG200: not mapped, not used\n");
+        return;
+    }
     bcm2712_rng_init(&rng, rng_read, rng_write, (void *)base);
     /* Preserve loader initialization and latched health faults; never reset here. */
     if (!bcm2712_rng_healthy(&rng)) {
-        panic("BCM2712 RNG200 lost healthy loader state");
+        printf("BCM2712 RNG200: not running or not healthy, not used\n");
+        return;
     }
     clock_interval_to_absolutetime_interval(1, NSEC_PER_SEC, &interval);
     os_atomic_store(&ready, true, release);
     printf("BCM2712 entropy: RNG200 runtime source ready\n");
+}
+
+/* Called with rng_lock held. The kernel goes on with the loader's seed and interrupt timing. */
+static void rng_give_up(const char *why)
+{
+    cc_clear(sizeof(pending), pending);
+    used = 0;
+    os_atomic_store(&ready, false, release);
+    printf("BCM2712 RNG200: %s, not used any more\n", why);
 }
 
 int bcm2712_entropy_read(uint8_t seed[64])
@@ -87,9 +100,9 @@ int bcm2712_entropy_read(uint8_t seed[64])
         enum bcm2712_rng_result result = bcm2712_rng_read(&rng, block);
         if (result == BCM2712_RNG_FAILED) {
             cc_clear(sizeof(block), block);
-            cc_clear(sizeof(pending), pending);
+            rng_give_up("health test failed");
             lck_mtx_unlock(&rng_lock);
-            panic("BCM2712 RNG200 health failure; refusing entropy");
+            return 0;
         }
         if (result == BCM2712_RNG_NOT_READY) break;
         memcpy(pending + used, block, sizeof(block));
@@ -108,10 +121,10 @@ int bcm2712_entropy_read(uint8_t seed[64])
         if (!empty_since) empty_since = now;
         else if (now - empty_since > 5 * interval) {
             cc_clear(sizeof(block), block);
-            cc_clear(sizeof(pending), pending);
             bcm2712_rng_stop(&rng);
+            rng_give_up("no data for 5 s");
             lck_mtx_unlock(&rng_lock);
-            panic("BCM2712 RNG200 FIFO stalled; refusing entropy");
+            return 0;
         }
     }
     cc_clear(sizeof(block), block);

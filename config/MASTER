@@ -98,7 +98,7 @@ options     SECURE_KERNEL       # <secure_kernel>
 #
 #	4.4 general kernel
 #
-options		SOCKETS		# socket support		# <inet,sockets>
+options		SOCKETS		# socket support		# <inet>
 options 	DIAGNOSTIC	# diagnostics			# <diagnostic>
 options		PROFILE		# kernel profiling		# <profile>
 options		SENDFILE	# sendfile					# <sendfile>

@@ -91,6 +91,12 @@ readDataProperty(IOService *provider, const char *name, void *value,
 bool
 BCM2712CPU::start(IOService *provider)
 {
+	/* cpus= and cpumask= can leave out cores that the device tree has. */
+	if (readDataProperty(provider, "reg", &physicalID, sizeof(physicalID)) &&
+	    ml_get_cpu_number(physicalID) < 0) {
+		IOLog("BCM2712CPU: MPIDR 0x%x is not used\n", physicalID);
+		return false;
+	}
 	if (!super::start(provider)) {
 		return false;
 	}
@@ -180,7 +186,7 @@ BCM2712CPU::startCPU(__unused vm_offset_t start_paddr,
 	int64_t result = bcm2712_psci_cpu_on(psciID, psciEntryAddress,
 	    resetAddress);
 	if (result != 0) {
-		IOLog("BCM2712CPU: PSCI CPU_ON MPIDR 0x%x entry 0x%llx "
+		printf("BCM2712CPU: PSCI CPU_ON MPIDR 0x%x entry 0x%llx "
 		    "context 0x%llx failed: %lld\n", physicalID, psciEntryAddress,
 		    resetAddress, result);
 		return KERN_FAILURE;

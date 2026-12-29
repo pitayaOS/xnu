@@ -273,7 +273,10 @@ uint64_t arm64e_in_dyld;                        /* change_in_dyld() */
 uint64_t arm64e_stale;                          /* traps at a word already replaced */
 uint64_t arm64e_again;                          /* written_again() */
 uint64_t arm64e_written;                        /* drop_pages() */
+extern bool current_proc_is_windowserver(void);         /* kern_exec.c */
 extern int vnode_writecount(struct vnode *vp);
+extern int copyin_once(user_addr_t user_addr, uint64_t *value, vm_size_t nbytes);    /* copyio.c */
+extern int copyout_once(uint64_t value, user_addr_t user_addr, vm_size_t nbytes);
 extern off_t ubc_getsize(struct vnode *vp);
 
 static void
@@ -771,7 +774,7 @@ arm64e_compat_written(memory_object_control_t file, bool ever)
 {
 	vm_object_t object = memory_object_control_to_vm_object(file);
 	memory_object_size_t size;
-	bool replaced;
+	bool replaced, counted = false;
 
 	if (object == VM_OBJECT_NULL) {
 		return;
@@ -784,14 +787,27 @@ arm64e_compat_written(memory_object_control_t file, bool ever)
 	}
 	vm_object_lock(object);
 	replaced = object->code_replaced;
-	object->code_replaced = 0;
 	if (ever) {
 		object->code_kept = 1;
+	} else if (replaced && !object->code_kept) {
+		if (object->code_readers < 7) {
+			object->code_readers++;
+			counted = true;
+		} else {
+			object->code_kept = 1;
+		}
 	}
 	size = file_end(object);
 	vm_object_unlock(object);
 	if (replaced) {
 		drop_pages(file, 0, size);
+		/* Not before: until the pages are gone, other readers and writers have to drop them too. */
+		vm_object_lock(object);
+		object->code_replaced = 0;
+		if (counted) {
+			object->code_readers--;
+		}
+		vm_object_unlock(object);
 	}
 }
 
@@ -963,12 +979,14 @@ shadow_now(uint64_t window)
  * without a Metal device. The PACDA at +0x4c in that function traps on first use; the function is
  * then patched to answer no after 4 s. Every program's PACDA leads here: `seconds` and `timeout` say
  * whether it is this function, and the two other places are only looked at if it is.
+ *
+ * True: another program is here before WindowServer. The PACDA stays, or WindowServer would not trap.
  */
-static void
+static bool
 software_compositor(user_addr_t pacda)
 {
 	if (windowserver_has_metal || !in_cache(pacda)) {
-		return;
+		return false;
 	}
 	const user_addr_t seconds = pacda + 0x9c, timeout = pacda + 0xc0;
 	const uint32_t long_wait = LONG_WAIT, to_abort = 0xB5000275;    /* cbnz x21, abort */
@@ -976,7 +994,11 @@ software_compositor(user_addr_t pacda)
 
 	if (copyin_atomic32(seconds, &a) != 0 || copyin_atomic32(timeout, &b) != 0 ||
 	    (a != long_wait && a != 0xD503201F) || (b != to_abort && b != 0xB5000095)) {
-		return;
+		return false;
+	}
+	/* The words above are read from the program's memory. The patches are for all programs. */
+	if (!current_proc_is_windowserver()) {
+		return true;
 	}
 	if (a == long_wait && b == to_abort) {
 		/* cbnz x21, the return. With this alone it waits longer but does not abort. */
@@ -1008,6 +1030,7 @@ software_compositor(user_addr_t pacda)
 	    patch(wants_shadow, 0x340000C0, SHADOW_NOW)) {
 		printf("arm64e: WindowServer makes a window's shadow anew once a second at most\n");
 	}
+	return false;
 }
 
 /* What replacement() gives: another core may have replaced the word since the trap. */
@@ -1182,10 +1205,81 @@ hopeless_line(uint64_t key)
 static LCK_GRP_DECLARE(stubs_group, "arm64e_stubs");
 static LCK_MTX_DECLARE(stubs_lock, &stubs_group);
 
+/* Within one page. *its: that page is the shared region's own. False with *its: not in memory now. */
+static bool
+fetch_part(user_addr_t at, void *to, size_t size, bool *its)
+{
+	vm_map_t map = current_map(), locked = map;
+	const vm_map_offset_t page = vm_map_trunc_page(at, vm_map_page_mask(map));
+	vm_shared_region_t region = vm_shared_region_get(current_task());
+	vm_map_entry_t entry;
+	kern_return_t kr;
+	bool done = false;
+
+	*its = false;
+	if (region == NULL) {
+		return false;
+	}
+	VM_MAP_LOCK_CTX_DECLARE(ctx);
+	if (VM_MAP_PAGE_SIZE(map) != PAGE_SIZE || vm_map_range_sh_lock(ctx, &locked, page, page + PAGE_SIZE,
+	    VMRL_SH_STREAM_NO_HOLES | VMRL_SH_DESCEND_INTO_CONSTANT | VMRL_SH_NO_MIN_MAX_CHECK) != KERN_SUCCESS) {
+		goto out;
+	}
+	entry = vm_map_range_stream_next_with_error(ctx, &kr);
+	if (kr == KERN_SUCCESS && entry != VM_MAP_ENTRY_NULL && !entry->is_sub_map && !entry->vme_kernel_object &&
+	    VME_OBJECT(entry) != VM_OBJECT_NULL && vm_map_lock_ctx_is_descended(ctx) && vm_shared_region_vm_map(region) == ctx->vmlc_map) {
+		vm_object_t object = VME_OBJECT(entry), below;
+		vm_object_offset_t offset = vm_map_lock_ctx_offset_for_parent_address(ctx, page);
+		vm_page_t m;
+
+		*its = true;
+		vm_object_lock_shared(object);
+		while ((m = vm_page_lookup(object, offset)) == VM_PAGE_NULL && (below = object->shadow) != VM_OBJECT_NULL) {
+			offset += object->vo_shadow_offset;
+			vm_object_lock_shared(below);
+			vm_object_unlock(object);
+			object = below;
+		}
+		/* A compressed page may hide one further down: pmap_find_pa() tells which one is mapped. */
+		if (m != VM_PAGE_NULL && object->alive && !object->terminating && !m->vmp_busy && !m->vmp_unusual && !vm_page_is_fictitious(m) &&
+		    pmap_find_pa(vm_map_pmap(map), page) == ptoa(VM_PAGE_GET_PHYS_PAGE(m))) {
+			memcpy(to, (const void *)(phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))) + (at & PAGE_MASK)), size);
+			done = true;
+		}
+		vm_object_unlock(object);
+	}
+	vm_map_range_sh_unlock(ctx, &locked);
+out:
+	vm_shared_region_deallocate(region);
+	return done;
+}
+
+/*
+ * Reads the shared region, not what the program has at that address: a program can map memory of its
+ * own there, and stubs are for all programs.
+ */
 static bool
 fetch(user_addr_t at, void *to, size_t size)
 {
-	return copyin(at, to, size) == 0;
+	while (size != 0) {
+		const size_t part = MIN(size, PAGE_SIZE - (at & PAGE_MASK));
+		uint32_t now;
+		bool its;
+
+		for (unsigned tries = 0; !fetch_part(at, to, part, &its); tries++) {
+			if (!its || tries == 100) {
+				return false;
+			}
+			if (tries != 0) {
+				delay(100);
+			}
+			(void)copyin_atomic32(at & ~3ull, &now);        /* brings the page back */
+		}
+		at += part;
+		to = (char *)to + part;
+		size -= part;
+	}
+	return true;
 }
 
 static user_addr_t
@@ -1206,7 +1300,7 @@ cache_start(void)
 
 static const char *const left_alone[] = { "Osprey", "AuthKit", "AppleAccount", "AOSKit" };
 
-/* Finds the shared cache library with `pc`. User memory: every offset and count is bounded. */
+/* Finds the shared cache library with `pc`. Every offset and count is bounded. */
 static bool
 library_of(user_addr_t cache, user_addr_t pc, struct stubbed *s)
 {
@@ -1475,14 +1569,21 @@ own_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned ro
 
 /* A stub in the shared cache. stubs_lock is held. */
 static bool
-cache_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned row)
+cache_stub(user_addr_t pc, const uint32_t *words, uint32_t *stub, unsigned n, unsigned row, bool *other)
 {
-	struct stubbed *s = known_library(pc, true);
+	const uint32_t first = words[0];
+	struct stubbed *s;
+	uint32_t there[LONGEST];
 	int64_t far;
 	unsigned k;
 	bool done, cache;
 
-	if (s == NULL) {
+	/*
+	 * The stub was made from what the program has there. It has to be what the shared region has. If
+	 * not, that says nothing about the row: the memory is the program's own, or another core was first.
+	 */
+	*other = row > LONGEST || !fetch(pc, there, row * sizeof(there[0])) || memcmp(there, words, row * sizeof(there[0])) != 0;
+	if (*other || (s = known_library(pc, true)) == NULL) {
 		return false;
 	}
 	/* A dropped row may still have its stub: reuse it. Its last branch identifies the row. */
@@ -1525,10 +1626,10 @@ cache_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned 
 static bool
 row_to_stub(user_addr_t pc, uint32_t i)
 {
-	uint32_t stub[LONGEST * 3 + 1], first = i;
+	uint32_t stub[LONGEST * 3 + 1], words[LONGEST], first = i;
 	unsigned n = 0, row = 0, more;
 	uint64_t me = in_cache(pc) ? pc : pc ^ (uint64_t)current_map(), page = (me & ~(uint64_t)PAGE_MASK) | 1;
-	bool done, none = false;
+	bool done, none = false, other = false;
 	const unsigned windows = cache_windows;
 
 	if (in_cache(pc) && cache_window.object != VM_OBJECT_NULL) {
@@ -1545,7 +1646,7 @@ row_to_stub(user_addr_t pc, uint32_t i)
 			break;
 		}
 		n += more;
-		row++;
+		words[row++] = i;
 		/*
 		 * In a program's own code one stub per instruction: a stub for a row would skip
 		 * breakpoints in it. A load or store stands alone, see arm64e_out_of_stub().
@@ -1557,13 +1658,13 @@ row_to_stub(user_addr_t pc, uint32_t i)
 		return false;
 	}
 	lck_mtx_lock(&stubs_lock);
-	done = in_cache(pc) ? cache_stub(pc, first, stub, n, row) : own_stub(pc, first, stub, n, row, &none);
+	done = in_cache(pc) ? cache_stub(pc, words, stub, n, row, &other) : own_stub(pc, first, stub, n, row, &none);
 	if (done) {
 		arm64e_stubs++;
 		arm64e_in_stubs += row;
 	} else {
 		arm64e_stubs_refused++;
-		if (!in_cache(pc) || cache_windows == windows) {
+		if (!other && (!in_cache(pc) || cache_windows == windows)) {
 			*hopeless_line(none ? page : me) = none ? page : me;
 		}
 	}
@@ -1887,7 +1988,7 @@ emulate_frint(uint32_t i)
 	return true;
 }
 
-/* ldapur*, stlur*: 1 done, 2 try again, 0 neither, -1 misaligned. Little-endian only. */
+/* ldapur*, stlur*: 1 done, 2 try again or an exception is on its way, 0 neither. Little-endian only. */
 static int
 emulate_rcpc(arm_saved_state_t *state, uint32_t i)
 {
@@ -1902,26 +2003,27 @@ emulate_rcpc(arm_saved_state_t *state, uint32_t i)
 	user_addr_t at = VM_USER_STRIP_TBI((rn == 31 ? get_saved_state_sp(state) : get_saved_state_reg(state, rn)) + offset);
 	uint64_t value = 0;
 
-	if (at & (bytes - 1)) {
-		return -1;
+	/* Apple's processors take any address whose bytes lie within 16 aligned ones. */
+	if ((at & 15) + bytes > 16) {
+		mach_exception_data_type_t codes[2] = {EXC_ARM_DA_ALIGN, at};
+
+		set_saved_state_far(state, at);
+		set_saved_state_esr(state, (uint64_t)ESR_EC_DABORT_EL0 << ESR_EC_SHIFT | 1u << 25 | (opc == 0 ? 1u << 6 : 0) | 0x21);
+		exception_triage(EXC_BAD_ACCESS, codes, 2);
+		return 2;
 	}
 	if (opc == 0) {
 		value = rt == 31 ? 0 : get_saved_state_reg(state, rt);
 		__asm__ volatile ("dmb ish");
-		bool stored = (size == 3 ? copyout_atomic64(value, at) : size == 2 ? copyout_atomic32((uint32_t)value, at) :
-		    copyout(&value, at, bytes)) == 0;
+		bool stored = copyout_once(value, at, bytes) == 0;
 		/* A later ldar must not pass this store. The return to user mode is no barrier. */
 		__asm__ volatile ("dmb ish");
 		return stored ? 1 : no_access(state, at, bytes, true) ? 2 : -1;
 	}
-	uint32_t word = 0;
-	if ((size == 3 ? copyin_atomic64(at, &value) : size == 2 ? copyin_atomic32(at, &word) : copyin(at, (char *)&value, bytes)) != 0) {
+	if (copyin_once(at, &value, bytes) != 0) {
 		return no_access(state, at, bytes, false) ? 2 : -1;
 	}
 	__asm__ volatile ("dmb ish");
-	if (size == 2) {
-		value = word;
-	}
 	if (opc >= 2) {
 		unsigned up = 64 - 8 * bytes;
 		value = (uint64_t)((int64_t)(value << up) >> up);
@@ -2012,8 +2114,9 @@ arm64e_compat_fixup(arm_saved_state_t *state)
 	}
 	if ((new = replacement(i)) != 0) {
 		os_atomic_inc(&arm64e_traps, relaxed);
-		if (i == PACDA_X16_X17) {
-			software_compositor(pc);
+		if (i == PACDA_X16_X17 && software_compositor(pc)) {
+			carry_out(state, i, new);
+			return true;
 		}
 		if (replace_safely(pc, i, new)) {
 			return true;
@@ -2085,10 +2188,14 @@ arm64e_compat_fixup(arm_saved_state_t *state)
 		__asm__ volatile ("dsb ish\n ic ialluis\n dsb ish\n isb");
 		return true;
 	}
-	printf("arm64e: no replacement for %08x at 0x%llx\n", i, (uint64_t)pc);
+	static uint32_t reports;
+	if (os_atomic_inc_orig(&reports, relaxed) < 40) {
+		printf("arm64e: no replacement for %08x at 0x%llx\n", i, (uint64_t)pc);
+	}
 	return false;
 }
 
+#if DEVELOPMENT || DEBUG
 /*
  * Debugging aid: logs the registers of a user thread about to get an exception, and the code around
  * the PC and each return address. At most 40 reports.
@@ -2133,3 +2240,4 @@ arm64e_compat_report(int exception, const int64_t *code, unsigned count)
 		at = frame[1];
 	}
 }
+#endif /* DEVELOPMENT || DEBUG */

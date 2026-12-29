@@ -9112,3 +9112,28 @@ SYSCTL_PROC(_kern, OID_AUTO, is_mte_enabled,
     CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_is_mte_enabled, "I", "Return whether MTE is enabled");
 #endif /* HAS_MTE && (DEBUG || DEVELOPMENT) */
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* For arm64e_compat.c: the system's own WindowServer, under its own account, which only root can take on. */
+bool current_proc_is_windowserver(void);
+bool
+current_proc_is_windowserver(void)
+{
+	static const char windowserver[] = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer";
+	const uid_t account = 88;       /* _windowserver */
+	char path[sizeof(windowserver) + 1];
+	int length = sizeof(path);
+	bool is = false;
+	vnode_t vp;
+
+	if (kauth_getuid() != account) {        /* its real user ID is 0 */
+		return false;
+	}
+	vp = proc_getexecutablevnode(current_proc());
+	if (vp != NULLVP) {
+		is = vnode_mount(vp) == vnode_mount(rootvnode) && vn_getpath(vp, path, &length) == 0 && strcmp(path, windowserver) == 0;
+		vnode_put(vp);
+	}
+	return is;
+}
+#endif

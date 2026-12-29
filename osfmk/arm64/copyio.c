@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <arm/cpu_data_internal.h>
 #include <arm/misc_protos.h>
@@ -49,6 +50,10 @@ extern int _copyin_atomic32_wait_if_equals(const user_addr_t src, uint32_t value
 extern int _copyin_atomic64(const user_addr_t src, uint64_t *dst);
 extern int _copyout_atomic32(uint32_t u32, user_addr_t dst);
 extern int _copyout_atomic64(uint64_t u64, user_addr_t dst);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern int _copyin_atomic16(const user_addr_t src, uint16_t *dst);
+extern int _copyout_atomic16(uint16_t u16, user_addr_t dst);
+#endif
 
 #if HAS_MTE
 extern int _unprivileged_bcopyin(const user_addr_t src, char *dst, vm_size_t len);
@@ -613,6 +618,56 @@ copyoutstr_prevalidate(const void *__unused kaddr, user_addr_t __unused uaddr, s
 
 	return 0;
 }
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* For arm64e_compat.c: 1, 2, 4 or 8 bytes with one load or store, which need not be aligned. */
+int
+copyin_once(user_addr_t user_addr, uint64_t *value, vm_size_t nbytes)
+{
+	vm_map_t map = current_thread()->map;
+	uint32_t word = 0;
+	uint16_t half = 0;
+	int result = copy_validate(map, user_addr, (uintptr_t)value, nbytes, COPYIO_IN);
+
+	if (nbytes == 1) {
+		*value = 0;
+		return copyin(user_addr, (char *)value, 1);
+	}
+	if (__improbable(result)) {
+		return result;
+	}
+	user_addr = copy_ensure_address_space_spec(map, user_addr);
+	if (nbytes == 8) {
+		return WRAP_COPYIO(USER_ACCESS_READ, map, _copyin_atomic64(user_addr, value));
+	}
+	if (nbytes == 4) {
+		result = WRAP_COPYIO(USER_ACCESS_READ, map, _copyin_atomic32(user_addr, &word));
+		*value = word;
+	} else {
+		result = WRAP_COPYIO(USER_ACCESS_READ, map, _copyin_atomic16(user_addr, &half));
+		*value = half;
+	}
+	return result;
+}
+
+int
+copyout_once(uint64_t value, user_addr_t user_addr, vm_size_t nbytes)
+{
+	vm_map_t map = current_thread()->map;
+	int result = copy_validate(map, user_addr, 0, nbytes, COPYIO_OUT | COPYIO_VALIDATE_USER_ONLY);
+
+	if (nbytes == 1) {
+		return copyout(&value, user_addr, 1);
+	}
+	if (__improbable(result)) {
+		return result;
+	}
+	user_addr = copy_ensure_address_space_spec(map, user_addr);
+	return nbytes == 8 ? WRAP_COPYIO(USER_ACCESS_WRITE, map, _copyout_atomic64(value, user_addr)) :
+	       nbytes == 4 ? WRAP_COPYIO(USER_ACCESS_WRITE, map, _copyout_atomic32((uint32_t)value, user_addr)) :
+	       WRAP_COPYIO(USER_ACCESS_WRITE, map, _copyout_atomic16((uint16_t)value, user_addr));
+}
+#endif /* ARM64_BOARD_CONFIG_BCM2712 */
 
 #if (DEBUG || DEVELOPMENT)
 int

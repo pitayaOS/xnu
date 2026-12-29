@@ -921,7 +921,7 @@ exception_triage(
 {
 	thread_t thread = current_thread();
 	task_t   task   = current_task();
-#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#if defined(ARM64_BOARD_CONFIG_BCM2712) && (DEVELOPMENT || DEBUG)
 	extern void arm64e_compat_report(int, const int64_t *, unsigned);
 	if (exception != EXC_SYSCALL && exception != EXC_MACH_SYSCALL && exception != EXC_RPC_ALERT) {
 		arm64e_compat_report(exception, code, codeCnt);

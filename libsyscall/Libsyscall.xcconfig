@@ -1,5 +1,4 @@
-// Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, with changes by blacktop; see CREDITS.md.
-
+#include "<DEVELOPER_DIR>/Makefiles/CoreOS/Xcode/BSD.xcconfig"
 
 BUILD_VARIANTS = normal
 SUPPORTED_PLATFORMS = macosx iphoneos iphoneosnano tvos appletvos watchos bridgeos driverkit

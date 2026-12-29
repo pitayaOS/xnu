@@ -243,24 +243,6 @@ BCM2712InterruptController::setPending(IOService *nub, int source, bool pending)
 	return result;
 }
 
-IOReturn
-BCM2712InterruptController::getPending(IOService *nub, int source, bool *pending)
-{
-	bcm2712_irq_spec spec;
-	if (!pending || !decode(nub, source, &spec)) {
-		return kIOReturnBadArgument;
-	}
-	IOInterruptState state = IOSimpleLockLockDisableInterrupt(controllerLock);
-	Source *slot = lookup(spec);
-	IOReturn result = kIOReturnNoInterrupt;
-	if (slot && slot->vector.nub == nub && slot->vector.source == source && !slot->removing) {
-		*pending = bcm2712_gic_is_pending(spec.intid);
-		result = kIOReturnSuccess;
-	}
-	IOSimpleLockUnlockEnableInterrupt(controllerLock, state);
-	return result;
-}
-
 IOReturn BCM2712InterruptController::causeInterrupt(IOService *nub, int source)
 {
 	return setPending(nub, source, true);
@@ -337,7 +319,7 @@ BCM2712InterruptController::reportUnowned(thread_call_param_t target,
 			while (bits) {
 				uint32_t bit = (uint32_t)__builtin_ctz(bits);
 				bits &= bits - 1;
-				IOLog("BCM2712GIC: masked unowned INTID %u on CPU %u\n", word * 32 + bit, cpu);
+				printf("BCM2712GIC: masked unowned INTID %u on CPU %u\n", word * 32 + bit, cpu);
 			}
 		}
 	}
