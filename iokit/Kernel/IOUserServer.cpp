@@ -25,7 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
-/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <IOKit/IORPC.h>
 #include <IOKit/IOKitServer.h>
@@ -96,7 +96,11 @@ enum{
 	kIOUserServerCheckInMaxRetry     = 3,
 };
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+TUNABLE(SInt64, gIODKDebug, "dk", 0);           /* IOUserResources stays busy with DriverKit */
+#else
 TUNABLE(SInt64, gIODKDebug, "dk", kIODKEnable);
+#endif
 
 #if DEBUG || DEVELOPMENT
 uint64_t driverkit_checkin_timed_out = 0;

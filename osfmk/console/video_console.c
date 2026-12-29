@@ -2628,7 +2628,8 @@ vc_progressmeter_task(__unused void *arg0, __unused void *arg)
 	uint64_t interval;
 
 	simple_lock(&vc_progress_lock, LCK_GRP_NULL);
-	if (kProgressMeterKernel == vc_progressmeter_enable) {
+	/* gc_pause() clears vc_progress_enable: the screen is somebody else's until it is resumed. */
+	if (vc_progress_enable && kProgressMeterKernel == vc_progressmeter_enable) {
 		uint32_t pos = (vc_progressmeter_count >> 13);
 		internal_set_progressmeter(vc_progressmeter_range(pos));
 		if (pos < kProgressMeterEnd) {
@@ -2756,6 +2757,21 @@ static boolean_t gc_paused_progress;
 static vm_offset_t  lastVideoVirt    = 0;
 static vm_size_t    lastVideoMapSize = 0;
 static boolean_t    lastVideoMapKmap = FALSE;
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* A panic while the screen shows the progress bar: text from here on. Nothing is allocated. */
+void
+vc_panic_text(void)
+{
+	if (gc_initialized && !gc_enabled && gc_acquired && gc_graphics_boot && vinfo.v_depth != 0 && vinfo.v_rows != 0) {
+		vc_progress_enable = FALSE;
+		gc_reset_screen();
+		gc_ops.clear_screen(gc_x, gc_y, 0, vinfo.v_rows, 2);
+		gc_enabled = TRUE;
+	}
+	disableConsoleOutput = FALSE;
+}
+#endif
 
 static void
 gc_pause( boolean_t pause, boolean_t graphics_now )

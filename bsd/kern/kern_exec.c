@@ -9115,6 +9115,29 @@ SYSCTL_PROC(_kern, OID_AUTO, is_mte_enabled,
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 /* For arm64e_compat.c: the system's own WindowServer, under its own account, which only root can take on. */
+bool metal_plugin_exists(const char *name);
+/* `name`.bundle in one of the two folders where Metal looks for a GPU's plug-in */
+bool
+metal_plugin_exists(const char *name)
+{
+	static const char *const folders[] = { "/Library/GPUBundles", "/System/Library/Extensions" };
+	char path[128];
+
+	if (name[0] == '\0' || strchr(name, '/') != NULL) {
+		return false;
+	}
+	for (unsigned n = 0; n < sizeof(folders) / sizeof(folders[0]); n++) {
+		vnode_t vp = NULLVP;
+
+		snprintf(path, sizeof(path), "%s/%s.bundle", folders[n], name);
+		if (vnode_lookup(path, 0, &vp, vfs_context_kernel()) == 0) {
+			vnode_put(vp);
+			return true;
+		}
+	}
+	return false;
+}
+
 bool current_proc_is_windowserver(void);
 bool
 current_proc_is_windowserver(void)

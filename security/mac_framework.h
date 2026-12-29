@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*-
  * Copyright (c) 1999-2002 Robert N. M. Watson
  * Copyright (c) 2001-2005 Networks Associates Technology, Inc.
@@ -576,6 +577,8 @@ void    mac_vnode_notify_rename_swap(vfs_context_t ctx, struct vnode *fvp,
     struct vnode *fdvp, struct componentname *fcnp, struct vnode *tvp,
     struct vnode *tdvp, struct componentname *tcnp);
 void    mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
+    struct vnode *fvp, struct vnode *tvp);
+void    mac_vnode_notify_end_rename_swap(vfs_context_t ctx,
     struct vnode *fvp, struct vnode *tvp);
 void    mac_vnode_notify_setacl(vfs_context_t ctx, struct vnode *vp, struct kauth_acl *acl);
 void    mac_vnode_notify_setattrlist(vfs_context_t ctx, struct vnode *vp, struct attrlist *alist);

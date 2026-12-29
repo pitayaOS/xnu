@@ -261,8 +261,8 @@ in_cache(user_addr_t pc)
 	return pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64;
 }
 
-/* wsmetal=1: a Metal device exists; WindowServer is not patched. */
-static TUNABLE(bool, windowserver_has_metal, "wsmetal", false);
+/* 1: WindowServer is not patched, as if there were a GPU. 0: it is. Without the boot argument draws_with_gpu() decides. */
+static TUNABLE(int, wsmetal, "wsmetal", -1);
 
 #define PACDA_X16_X17 0xDAC10A30u
 #define LONG_WAIT 0xF2C000C1u           /* movk x1, #6, lsl #32: see software_compositor() */
@@ -1026,6 +1026,32 @@ find_code(user_addr_t about, bool (*is_it)(const uint32_t *), unsigned length)
 
 static bool metal_check_found;          /* set by software_compositor() */
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern int IOGraphicsForWindowServer(char *plugin, size_t size);        /* IOKitBSDInit.cpp */
+extern bool metal_plugin_exists(const char *name);                      /* kern_exec.c */
+
+/*
+ * May WindowServer draw with the GPU? Asked when it reaches its Metal check, once in each start of macOS. If a driver
+ * is there and does not say, WindowServer waits for Metal as Apple made it.
+ */
+static bool
+draws_with_gpu(void)
+{
+	char plugin[64] = "";
+	const int answer = IOGraphicsForWindowServer(plugin, sizeof(plugin));
+
+	if (answer == 1 && !metal_plugin_exists(plugin)) {
+		printf("arm64e: WindowServer draws without the GPU: %s.bundle is not on the disk\n", plugin);
+		return false;
+	}
+	printf("arm64e: WindowServer draws with%s\n", answer == 1 ? " the GPU" : answer == 0 ? "out the GPU, as its driver asks" :
+	    answer == -1 ? " the GPU, if Metal finds it: its driver does not say" : "out a GPU: there is no driver");
+	return answer == 1 || answer == -1;
+}
+#else
+#define draws_with_gpu() false
+#endif
+
 /*
  * WindowServer 26.5 can render on the CPU, but __WSSystemCanCompositeWithMetal aborts after 30 s
  * without a Metal device. The PACDA at +0x4c in that function traps on first use; the function is
@@ -1038,7 +1064,7 @@ static bool metal_check_found;          /* set by software_compositor() */
 static bool
 software_compositor(user_addr_t pacda)
 {
-	if (windowserver_has_metal || !in_cache(pacda)) {
+	if (wsmetal == 1 || !in_cache(pacda)) {
 		return false;
 	}
 	const user_addr_t seconds = pacda + 0x9c, timeout = pacda + 0xc0;
@@ -1053,6 +1079,9 @@ software_compositor(user_addr_t pacda)
 	/* The words above are read from the program's memory. The patches are for all programs. */
 	if (!current_proc_is_windowserver()) {
 		return true;
+	}
+	if (wsmetal != 0 && a == long_wait && b == to_abort && draws_with_gpu()) {
+		return false;
 	}
 	if (a == long_wait && b == to_abort) {
 		/* cbnz x21, the return. With this alone it waits longer but does not abort. */
@@ -1104,7 +1133,7 @@ arm64e_compat_failed(void)
 {
 	static bool told;
 
-	if (!windowserver_has_metal && !metal_check_found && !told && current_proc_is_windowserver()) {
+	if (wsmetal != 1 && !metal_check_found && !told && current_proc_is_windowserver()) {
 		told = true;
 		printf("arm64e: WindowServer ended, and its Metal check was not recognised in this macOS\n");
 	}

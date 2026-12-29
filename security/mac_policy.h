@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*-
  * Copyright (c) 1999-2002 Robert N. M. Watson
  * Copyright (c) 2001-2005 Networks Associates Technology, Inc.
@@ -5662,6 +5663,26 @@ typedef void mpo_vnode_notify_will_rename_swap_t(
 	);
 
 /**
+ *  @brief Notification that a vnode rename swap is over
+ *  @param cred User credential for the swapping process
+ *  @param v1 First vnode of the swap
+ *  @param vl1 Policy label for v1
+ *  @param v2 Second vnode of the swap
+ *  @param vl2 Policy label for v2
+ *
+ *  The counterpart of mpo_vnode_notify_will_rename_swap, called right after the
+ *  filesystem's operation, whether it succeeded or not. The Sandbox kext of
+ *  macOS 26.7.5 releases here what it locked there; with 26.5 this is reserved16.
+ */
+typedef void mpo_vnode_notify_end_rename_swap_t(
+	kauth_cred_t cred,
+	struct vnode *v1,
+	struct label *vl1,
+	struct vnode *v2,
+	struct label *vl2
+	);
+
+/**
  *  @brief Inform MAC policies that a vnode has been linked
  *  @param cred User credential for the renaming process
  *  @param dvp Parent directory for the destination
@@ -6072,7 +6093,7 @@ struct mac_policy_ops {
 	mpo_reserved_hook_t                     *mpo_reserved13;
 	mpo_reserved_hook_t                     *mpo_reserved14;
 	mpo_reserved_hook_t                     *mpo_reserved15;
-	mpo_reserved_hook_t                     *mpo_reserved16;
+	mpo_vnode_notify_end_rename_swap_t      *mpo_vnode_notify_end_rename_swap;
 	mpo_reserved_hook_t                     *mpo_reserved17;
 	mpo_reserved_hook_t                     *mpo_reserved18;
 	mpo_vnode_notify_will_rename_swap_t     *mpo_vnode_notify_will_rename_swap;

@@ -42,6 +42,8 @@
 #include <libkern/section_keywords.h>
 #if defined(ARM64_BOARD_CONFIG_BCM)
 #include <pexpert/arm/protos.h>
+#include <pexpert/pexpert.h>
+#include <kern/clock.h>
 #include <os/atomic_private.h>
 static _Atomic uint64_t serial_keyboard_polls;
 static _Atomic bool serial_keyboard_started;
@@ -63,6 +65,56 @@ serial_keyboard_stats(uint64_t *polls, uint64_t *runtime_us)
 #endif
 
 extern void cons_cinput(char ch);               /* The BSD routine that gets characters */
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+/*
+ * With the boot argument serial_restart=1, typing Ctrl-] three times and then "restart" on the serial port writes the file
+ * systems out and restarts the machine, also when nobody can log in.
+ */
+static const char serial_restart_word[] = "\x1d\x1d\x1d" "restart";
+
+static void
+serial_restart(__unused void *argument, __unused wait_result_t result)
+{
+	extern int sync(void *, void *, int32_t *);
+	extern int PEHaltRestart(unsigned int type);            /* IOPlatformExpert.h is for C++ */
+	printf("serial: restart asked for; writing the file systems out\n");
+	sync(NULL, NULL, NULL);
+	delay_for_interval(1500, NSEC_PER_MSEC);
+	sync(NULL, NULL, NULL);
+	delay_for_interval(1500, NSEC_PER_MSEC);
+	printf("serial: restart\n");
+	PEHaltRestart(1);                                       /* kPERestartCPU */
+	thread_terminate(current_thread());
+}
+
+static void
+serial_restart_look(char c)
+{
+	static uint32_t allowed = 2, matched;
+	thread_t thread;
+
+	if (allowed == 2) {
+		allowed = 0;
+		PE_parse_boot_argn("serial_restart", &allowed, sizeof(allowed));
+		allowed = allowed == 1;
+	}
+	if (!allowed) {
+		return;
+	}
+	if (c == serial_restart_word[matched]) {
+		matched++;
+	} else if (!(c == serial_restart_word[0] && matched == 3)) {    /* a fourth Ctrl-]: still three */
+		matched = c == serial_restart_word[0];
+	}
+	if (matched == sizeof(serial_restart_word) - 1) {
+		allowed = matched = 0;                                  /* once */
+		if (kernel_thread_start(serial_restart, NULL, &thread) == KERN_SUCCESS) {
+			thread_deallocate(thread);
+		}
+	}
+}
+#endif
 
 SECURITY_READ_ONLY_LATE(unsigned int) serialmode;                               /* Serial mode keyboard and console control */
 
@@ -122,6 +174,9 @@ serial_keyboard_poll(void)
 		if (chr < 0) { /* The serial buffer is empty */
 			break;
 		}
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		serial_restart_look((char)chr);
+#endif
 		cons_cinput((char)chr); /* Buffer up the character */
 	}
 

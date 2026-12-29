@@ -25,7 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
-/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*-
  * Copyright (c) 1999, 2000, 2001, 2002 Robert N. M. Watson
  * Copyright (c) 2001 Ilmar S. Habibulin
@@ -2922,6 +2922,29 @@ mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
 
 	VFS_KERNEL_DEBUG_START1(109, fvp);
 	MAC_PERFORM(vnode_notify_will_rename_swap, cred,
+	    fvp, mac_vnode_label(fvp), tvp, mac_vnode_label(tvp));
+	VFS_KERNEL_DEBUG_END1(109, fvp);
+}
+
+void
+mac_vnode_notify_end_rename_swap(vfs_context_t ctx,
+    struct vnode *fvp, struct vnode *tvp)
+{
+	kauth_cred_t cred;
+
+#if SECURITY_MAC_CHECK_ENFORCE
+	/* 21167099 - only check if we allow write */
+	if (!mac_vnode_enforce) {
+		return;
+	}
+#endif
+	cred = vfs_context_ucred(ctx);
+	if (!mac_cred_check_enforce(cred)) {
+		return;
+	}
+
+	VFS_KERNEL_DEBUG_START1(109, fvp);
+	MAC_PERFORM(vnode_notify_end_rename_swap, cred,
 	    fvp, mac_vnode_label(fvp), tvp, mac_vnode_label(tvp));
 	VFS_KERNEL_DEBUG_END1(109, fvp);
 }

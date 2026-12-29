@@ -205,6 +205,9 @@
 #endif /* SKYWALK */
 
 #include <pexpert/pexpert.h>
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <pexpert/device_tree.h>
+#endif
 #include <machine/pal_routines.h>
 #include <console/video_console.h>
 
@@ -477,6 +480,39 @@ bsd_rooted_ramdisk(void)
 	zfree(ZV_NAMEI, dev_path);
 	return is_ramdisk;
 }
+
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * lp-sip1 is the setting of "csrutil authenticated-root": 0 requires a root volume with a whole seal. csr_check() cannot
+ * tell 0 from a missing property.
+ */
+static bool
+root_seal_required(void)
+{
+	DTEntry entry;
+	const uint32_t *value;
+	unsigned int size;
+
+	if (SecureDTLookupEntry(0, "/chosen/asmb", &entry) != kSuccess ||
+	    SecureDTGetProperty(entry, "lp-sip1", (const void **)&value, &size) != kSuccess ||
+	    size != sizeof(uint32_t)) {
+		printf("bsd_init: no lp-sip1 in the device tree, the root volume's seal is not checked\n");
+		return false;
+	}
+	return *value == 0;
+}
+
+static bool
+boot_objects_path_available(void)
+{
+	DTEntry entry;
+	const void *path;
+	unsigned int size;
+
+	return SecureDTLookupEntry(0, "/chosen", &entry) == kSuccess &&
+	       SecureDTGetProperty(entry, "boot-objects-path", &path, &size) == kSuccess && size > 1;
+}
+#endif
 
 /*
  * This function is called very early on in the Mach startup, from the
@@ -958,11 +994,19 @@ bsd_init(void)
 		require_rootauth = TRUE;
 #endif // XNU_TARGET_OS_OSX && defined(__arm64__)
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		require_rootauth = root_seal_required();
+#endif
+
 		if (require_rootauth) {
 			/* enforce sealedness */
 			int autherr = VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH, NULL, 0, vfs_context_kernel());
 			if (autherr) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+				panic("the root volume's seal is broken (error %d), and lp-sip1 = 0 in the device tree requires a whole one", autherr);
+#else
 				panic("rootvp not authenticated after mounting");
+#endif
 			}
 		}
 	}
@@ -989,7 +1033,7 @@ bsd_init(void)
 #endif
 
 
-#if CONFIG_IMAGEBOOT
+#if CONFIG_IMAGEBOOT && !defined(ARM64_BOARD_CONFIG_BCM2712)
 	/*
 	 * See if a system disk image is present. If so, mount it and
 	 * switch the root vnode to point to it
@@ -1005,7 +1049,7 @@ bsd_init(void)
 		IOSetImageBoot();
 	}
 
-#endif /* CONFIG_IMAGEBOOT */
+#endif /* CONFIG_IMAGEBOOT && !ARM64_BOARD_CONFIG_BCM2712 */
 
 	/* set initial time; all other resource data is  already zero'ed */
 	microtime_with_abstime(&kernproc->p_start, &kernproc->p_stats->ps_start);
@@ -1020,6 +1064,7 @@ bsd_init(void)
 #endif /* DEVFS */
 
 #if CONFIG_BASESYSTEMROOT
+	bool basesystem_is_root = false;
 #if CONFIG_IMAGEBOOT
 	if (bsdmgroot_bootable()) {
 		int error;
@@ -1046,6 +1091,7 @@ bsd_init(void)
 			if (error) {
 				bsd_init_kprintf("couldn't mount BaseSystem dmg: error = %d", error);
 			} else {
+				basesystem_is_root = true;
 				IOSetImageBoot();
 			}
 		}
@@ -1063,6 +1109,13 @@ bsd_init(void)
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 	{
 		extern void vfs_mount_preboot(void);
+#if CONFIG_BASESYSTEMROOT
+		/*
+		 * The BaseSystem's container has no Preboot volume. Looking for one makes apfs keep a reference to the container,
+		 * and the image cannot be ejected after the switch to the system volume.
+		 */
+		if (!basesystem_is_root)
+#endif
 		vfs_mount_preboot();
 	}
 #endif
@@ -1360,7 +1413,7 @@ bsd_find_basesystem_dmg(char *bsdmgpath_out, bool *rooted_dmg, bool *skip_signat
 	dmgpath = zalloc_flags(ZV_NAMEI, Z_ZERO | Z_WAITOK);
 	vnode_t imagevp = NULLVP;
 
-#if DEVELOPMENT || DEBUG
+#if (DEVELOPMENT || DEBUG) && !defined(ARM64_BOARD_CONFIG_BCM2712)
 	allow_rooted_dmg = true;
 #endif
 
@@ -1523,7 +1576,9 @@ done:
 static boolean_t
 bsdmgroot_bootable(void)
 {
-#if defined(__arm64__)
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#define BSDMGROOT_DEFAULT boot_objects_path_available()
+#elif defined(__arm64__)
 #define BSDMGROOT_DEFAULT true
 #else
 #define BSDMGROOT_DEFAULT false

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include "vm_compressor_backing_store_internal.h"
 #include <vm/vm_pageout_xnu.h>
@@ -241,6 +242,11 @@ vm_swapfile_for_handle(uint64_t f_offset)
 
 extern int cc_rand_generate(void *, size_t);     /* from libkern/cyrpto/rand.h> */
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* encrypted_swap=0: for measurements; encryption makes swapping slower. */
+TUNABLE(bool, encrypted_swap, "encrypted_swap", true);
+#endif
+
 boolean_t       swap_crypt_initialized;
 void            swap_crypt_initialize(void);
 
@@ -365,6 +371,11 @@ vm_swap_encrypt(c_segment_t c_seg)
 	int size = 0;
 	int rc   = 0;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (!encrypted_swap) {
+		return;
+	}
+#endif
 	if (swap_crypt_initialized == FALSE) {
 		swap_crypt_initialize();
 	}
@@ -406,6 +417,11 @@ vm_swap_decrypt(c_segment_t c_seg, bool disallow_page_replacement)
 	int size = 0;
 	int rc   = 0;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (!encrypted_swap) {
+		return;
+	}
+#endif
 	assert(swap_crypt_initialized);
 
 	/*

@@ -19,6 +19,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifndef _SYS_TRUST_CACHES_H_
 #define _SYS_TRUST_CACHES_H_
@@ -29,7 +30,8 @@
 #include <sys/cdefs.h>
 #include <TrustCache/API.h>
 
-#if (DEVELOPMENT || DEBUG)
+/* The Raspberry Pi's development kernels accept the same types of trust caches as its release kernels. */
+#if (DEVELOPMENT || DEBUG) && !defined(ARM64_BOARD_CONFIG_BCM)
 #define TRUST_CACHE_INCLUDE_INTERNAL_CODE 1
 #endif
 

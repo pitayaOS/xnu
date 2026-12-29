@@ -238,8 +238,9 @@ get_cons_ops_index(void)
 	return idx;
 }
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
-static TUNABLE(bool, console_vc_mirror, "vcmirror", true);
+static TUNABLE(bool, console_vc_mirror, "vcmirror", false);
 extern struct vc_info vinfo;     /* video_console.c */
+extern void vc_panic_text(void);
 #endif
 
 /**
@@ -268,13 +269,13 @@ _cnputc(char c, bool poll)
 	cons_ops[idx].putc(c, poll);
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 	/*
-	 * Mirror the serial console on the display (vcmirror=0: off). Drawing is done in software,
+	 * Mirror the serial console on the display (vcmirror=1). Drawing is done in software,
 	 * is slow and happens with the console locks held.
 	 *
 	 * Without a display the console has 0 columns and gc_clear_line() loops to 0 - 1 with the
 	 * lock held.
 	 */
-	if (idx != VC_CONS_OPS && console_vc_mirror && vinfo.v_depth != 0 && vinfo.v_columns != 0 && vinfo.v_rows != 0) {
+	if (idx != VC_CONS_OPS && (console_vc_mirror || panic_active()) && vinfo.v_depth != 0 && vinfo.v_columns != 0 && vinfo.v_rows != 0) {
 		cons_ops[VC_CONS_OPS].putc(c, poll);
 	}
 #endif
@@ -295,6 +296,11 @@ _cnputc(char c, bool poll)
 static inline void
 _cnputs(char *c, int size, bool poll)
 {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	if (panic_active()) {
+		vc_panic_text();
+	}
+#endif
 	if (disableConsoleOutput) {
 		return;
 	}

@@ -56,13 +56,60 @@ firmwareTextIs(const char *text, uint32_t room, const char *allowed)
 	return i > word && i < room && text[i] == 0;
 }
 
+/*
+ * A/B update of the bootloader's EEPROM. The firmware writes the half it did not start from. A
+ * packet is an address, a length and 256 KB of data. Packets read anywhere in the chip, but write
+ * at an offset in that half. The chip's contents can include network addresses: never log them.
+ */
+static constexpr uint32_t kPacketRead = 0x00030096, kPacketWrite = 0x00038096;
+static constexpr uint32_t kPacketBytes = 256 * 1024, kPacketWords = 2 + kPacketBytes / 4;
+static constexpr uint32_t kChipBytes = 2 * 1024 * 1024, kHalfBytes = 988 * 1024;
+
+static inline bool
+isBootloaderTag(uint32_t tag)
+{
+	return (tag & ~0x8000u) >= 0x00030096 && (tag & ~0x8000u) <= 0x00030099;
+}
+
+static inline bool
+packetFits(const uint32_t *words, uint32_t end)
+{
+	return words[1] != 0 && words[1] <= kPacketBytes && words[0] <= end - words[1];
+}
+
+static inline uint32_t
+firmwareWordsMax(uint32_t tag)
+{
+	return tag == kPacketRead || tag == kPacketWrite ? kPacketWords : 58;
+}
+
 /* The EDID can hold the monitor's serial number. Never log the words or the reply. */
 static constexpr uint32_t kMonitorTag = 0x00030023;
 
+/* `writes`: the caller means to change the bootloader's EEPROM. */
 static inline bool
-firmwareCallAllowed(uint32_t tag, const uint32_t *words, uint32_t count)
+firmwareCallAllowed(uint32_t tag, const uint32_t *words, uint32_t count, bool writes)
 {
+	if (isBootloaderTag(tag) && (tag & 0x8000) != 0 && !writes) {
+		return false;
+	}
 	switch (tag) {
+	case kPacketRead:
+		return count == kPacketWords && packetFits(words, kChipBytes);
+	case kPacketWrite:
+		return count == kPacketWords && packetFits(words, kHalfBytes);
+	case 0x00030097:                                        /* update: status, error, chip reachable, halves in use */
+		return count == 4;
+	case 0x00038097:                                        /* update: cancel, write (early firmware), erase */
+		return count == 1 && words[0] <= 2;
+	case 0x00030098:                                        /* committed and valid half, a SHA-256 of each */
+		return count == 18;
+	case 0x00038098:                                        /* mark valid: 0 this half, 1 the other; its SHA-256 */
+		return count == 9 && words[0] <= 1;
+	case 0x00030099:                                        /* half, committed, tryboot; half and committed at the start */
+		return count == 5;
+	case 0x00038099:                                        /* 1: commit this half or the other; 2: tryboot off or on */
+		return count == 2 && (words[0] == 1 || words[0] == 2) && words[1] <= 1;
 	case 0x00010002:                                        /* the board's revision */
 		return count == 1;
 	case 0x00030002:

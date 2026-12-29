@@ -49,6 +49,13 @@
 #include <img4/firmware.h>
 #include <TrustCache/API.h>
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+/* The boot loader passed trust caches, and AMFI and AppleImage4 are loaded. Otherwise no trust cache is accepted. */
+static SECURITY_READ_ONLY_LATE(bool) runtime_ready = false;
+#else
+#define runtime_ready true
+#endif
+
 static bool boot_os_tc_loaded = false;
 static bool boot_app_tc_loaded = false;
 
@@ -575,9 +582,30 @@ trust_cache_runtime_init(void)
 #if TRUST_CACHE_INCLUDE_INTERNAL_CODE
 	allow_engineering_caches = true;
 #endif
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/*
+	 * The boot loader may pass lists of its own after Apple's two. load_trust_cache_with_type() refuses this type, so
+	 * nothing can add one later.
+	 */
+	allow_engineering_caches = true;
+#endif
 
 #ifdef XNU_PLATFORM_BridgeOS
 	allow_legacy_caches = true;
+#endif
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	DTEntry entry;
+	const void *range;
+	unsigned int size;
+	if (SecureDTLookupEntry(NULL, "chosen/memory-map", &entry) != kSuccess ||
+	    SecureDTGetProperty(entry, "TrustCache", &range, &size) != kSuccess) {
+		return;
+	}
+	if (img4if == NULL || amfi == NULL) {
+		printf("trust caches: none, %s is not loaded\n", amfi == NULL ? "AMFI" : "AppleImage4");
+		return;
+	}
 #endif
 
 	/* Image4 interface needs to be available */
@@ -602,6 +630,10 @@ trust_cache_runtime_init(void)
 
 	/* Initialize the read-write lock */
 	lck_rw_init(&trust_cache_rt_lock, &trust_cache_lck_grp, 0);
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	runtime_ready = true;
+	printf("trust caches: accepted from the boot loader, and later with Apple's signature\n");
+#endif
 }
 
 static kern_return_t
@@ -810,10 +842,9 @@ check_trust_cache_runtime_for_uuid(
 		return KERN_INVALID_ARGUMENT;
 	}
 
-#if !CONFIG_IMG4
-	/* The runtime and its lock are not set up without CONFIG_IMG4. */
-	return KERN_NOT_FOUND;
-#endif
+	if (!runtime_ready) {
+		return KERN_NOT_FOUND;
+	}
 
 #if CONFIG_SPTM
 	ret = txm_check_trust_cache_runtime_for_uuid(check_uuid);
@@ -937,10 +968,16 @@ load_trust_cache_with_type(
 		}
 	}
 
-#if !CONFIG_IMG4
-	/* The runtime and its lock are not set up without CONFIG_IMG4, and img4if may be missing. */
-	printf("unable to load trust cache (type: %u): this kernel has none\n", type);
-	return KERN_NOT_SUPPORTED;
+	if (!runtime_ready) {
+		printf("unable to load trust cache (type: %u): the boot loader passed none, so none is accepted\n", type);
+		return KERN_NOT_SUPPORTED;
+	}
+
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	if (type == kTCTypeDTRS) {
+		printf("unable to load trust cache: development trust caches are not accepted\n");
+		return KERN_NOT_SUPPORTED;
+	}
 #endif
 
 	/*
@@ -1061,9 +1098,9 @@ load_legacy_trust_cache(
 		panic("overflow on the module: %p | %lu", module_data, module_size);
 	}
 
-#if !CONFIG_IMG4
-	return KERN_NOT_SUPPORTED;
-#endif
+	if (!runtime_ready) {
+		return KERN_NOT_SUPPORTED;
+	}
 
 #if CONFIG_SPTM
 	ret = txm_load_legacy_trust_cache(module_data, module_size);
@@ -1095,10 +1132,9 @@ query_trust_cache(
 		return KERN_INVALID_ARGUMENT;
 	}
 
-#if !CONFIG_IMG4
-	/* The runtime and its lock are not set up without CONFIG_IMG4. */
-	return KERN_NOT_FOUND;
-#endif
+	if (!runtime_ready) {
+		return KERN_NOT_FOUND;
+	}
 
 #if CONFIG_SPTM
 	ret = txm_query_trust_cache(query_type, cdhash, query_token);
@@ -1197,7 +1233,7 @@ load_static_trust_cache(void)
 	trust_cache_static_init = true;
 
 	/* Nothing to do when the runtime isn't set */
-	if (trust_cache_rt == NULL) {
+	if (trust_cache_rt == NULL || !runtime_ready) {
 		return;
 	}
 
@@ -1335,10 +1371,9 @@ static_trust_cache_capabilities(
 	*capabilities0_ret = kTCCapabilityNone;
 	*capabilities1_ret = kTCCapabilityNone;
 
-#if !CONFIG_IMG4
-	/* load_static_trust_cache() is not called without CONFIG_IMG4: there are none. */
-	return KERN_SUCCESS;
-#endif
+	if (!runtime_ready) {
+		return KERN_SUCCESS;                            /* there are none */
+	}
 
 	/* Ensure static trust caches have been initialized */
 	if (trust_cache_static_init == false) {
@@ -1367,9 +1402,11 @@ static_trust_cache_capabilities(
 	*num_static_trust_caches_ret += 1;
 
 #if CONFIG_SECOND_STATIC_TRUST_CACHE
-	tcRet = amfi->TrustCache.getCapabilities(&trust_cache_static1, capabilities1_ret);
-	assert(tcRet.error == kTCReturnSuccess);
-	*num_static_trust_caches_ret += 1;
+	if (num_static_trust_caches > 1) {
+		tcRet = amfi->TrustCache.getCapabilities(&trust_cache_static1, capabilities1_ret);
+		assert(tcRet.error == kTCReturnSuccess);
+		*num_static_trust_caches_ret += 1;
+	}
 #endif
 
 	return KERN_SUCCESS;

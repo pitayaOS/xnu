@@ -543,6 +543,42 @@ IOGetBootObjectsPath(char *path_prefix)
 }
 
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/*
+ * Asks the graphics drivers whether WindowServer may use the GPU. 1: yes, and `plugin` is the name of the Metal
+ * plug-in. 0: no. -1: a driver is there and does not say. -2: there is none.
+ */
+int
+IOGraphicsForWindowServer(char *plugin, size_t size)
+{
+	OSDictionary *matching = IOService::serviceMatching("IOAccelerator");
+	OSIterator *services = matching ? IOService::getMatchingServices(matching) : NULL;
+	OSObject *next;
+	int answer = -2;
+
+	while (services && answer != 1 && (next = services->getNextObject())) {
+		IOService *service = OSDynamicCast(IOService, next);
+		if (service == NULL) {
+			continue;
+		}
+		OSObject *draws = service->copyProperty("GPUDrawsWindowServer");
+		OSObject *name = service->copyProperty("MetalPluginName");
+		OSString *string = OSDynamicCast(OSString, name);
+		if (draws == kOSBooleanTrue && string != NULL) {
+			strlcpy(plugin, string->getCStringNoCopy(), size);
+			answer = 1;
+		} else {
+			answer = MAX(answer, draws == kOSBooleanFalse ? 0 : -1);
+		}
+		OSSafeReleaseNULL(draws);
+		OSSafeReleaseNULL(name);
+	}
+	OSSafeReleaseNULL(services);
+	OSSafeReleaseNULL(matching);
+	return answer;
+}
+#endif
+
 bool
 IOGetBootManifestHash(char *hash_data, size_t *hash_data_size)
 {

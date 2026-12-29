@@ -3,6 +3,7 @@
  *
  *    arm platform expert initialization.
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <sys/types.h>
 #include <sys/kdebug.h>
 #include <mach/vm_param.h>
@@ -466,6 +467,16 @@ PE_init_platform(boolean_t vm_initialized, void *args)
 		 * can be used..
 		 */
 		SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		/*
+		 * corecrypto.kext and cc_fips_test compare corecrypto's code with a checksum, and arm64e_compat.c changes that code.
+		 * This bit skips the comparison and no other self-test. cc_fips_test reads kern.bootargs.
+		 */
+		uint32_t fips_mode;
+		if (!PE_parse_boot_argn("fips_mode", &fips_mode, sizeof(fips_mode))) {
+			strlcat(boot_args_ptr->CommandLine, " fips_mode=0x40", sizeof(boot_args_ptr->CommandLine));
+		}
+#endif
 		pe_identify_machine(boot_args_ptr);
 	} else {
 		pe_arm_init_interrupts(args);

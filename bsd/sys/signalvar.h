@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1991, 1993
@@ -180,6 +181,8 @@ int sigprop[NSIG] = {
 #if DEVELOPMENT || DEBUG
 extern bool no_sigsys;
 #define send_sigsys (!no_sigsys)
+#elif defined(ARM64_BOARD_CONFIG_BCM2712)
+#define send_sigsys 0
 #else
 #define send_sigsys 1
 #endif

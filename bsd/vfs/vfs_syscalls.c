@@ -25,7 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
-/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1989, 1993
  *	The Regents of the University of California.  All rights reserved.
@@ -10029,6 +10029,12 @@ skipped_lookup:
 	error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
 	    tdvp, &tvp, &tond->ni_cnd, tvap,
 	    flags, ctx);
+
+#if CONFIG_MACF
+	if (ISSET(flags, VFS_RENAME_SWAP)) {
+		mac_vnode_notify_end_rename_swap(ctx, fvp, tvp);
+	}
+#endif
 
 	if (locked_vp) {
 		vnode_link_unlock(fvp);

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <stdint.h>
 #include <sys/fcntl.h>
@@ -205,6 +206,10 @@ vm_swapfile_io(vnode_t vp, uint64_t offset, uint64_t start, int npages, int flag
 	}
 
 #if ENCRYPTED_SWAP
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern bool encrypted_swap;
+	if (encrypted_swap)
+#endif
 	upl_control_flags |= UPL_PAGING_ENCRYPTED;
 #endif
 

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1991, 1993
@@ -74,7 +75,11 @@
 #include <kern/debug.h>
 
 #if DEVELOPMENT || DEBUG
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+TUNABLE(bool, no_sigsys, "-no_sigsys", true);           /* macOS uses system calls that this source does not have */
+#else
 TUNABLE(bool, no_sigsys, "-no_sigsys", false);
+#endif
 #endif
 
 /*

@@ -26,6 +26,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <machine/machine_routines.h>
+#include <pexpert/device_tree.h>
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 
@@ -69,11 +70,13 @@ OSDefineMetaClassAndStructors(BCM2712PlatformExpert, IODTPlatformExpert)
 /* VideoCore property mailbox; message buffer below 4 GiB, outside kernel-managed memory */
 static constexpr vm_offset_t kMailbox = 0x107c013880, kMessage = 0x06001000;
 /*
- * With lowmem=1 (arm_vm_init.c) the VM may own kMessage. The last page of the first 2 MB is above
+ * With lowmem=1 (arm_vm_init.c) the VM may own kMessage. The end of the first 2 MB is above
  * TF-A and never part of the low region. It is not known whether the firmware can reach memory
  * beyond the first gigabyte.
  */
-static constexpr vm_offset_t kMessageBelowPiece = 0x001fc000;
+static constexpr vm_offset_t kMessageBelowPiece = 0x001bc000;
+static constexpr vm_size_t kMessageSize = 4 * (PiFirmware::kPacketWords + 6);
+static_assert(kMessageBelowPiece + kMessageSize <= 0x00200000);
 extern "C" unsigned long gLowPhysSize, gDramBase;
 static vm_offset_t
 message_place(void)
@@ -97,7 +100,7 @@ uptime_seconds(void)
  * poll once more after false.
  */
 static bool
-firmwareWait(uint64_t since)
+firmwareWait(uint64_t since, uint64_t most)
 {
 	uint64_t passed;
 	absolutetime_to_nanoseconds(mach_absolute_time() - since, &passed);
@@ -107,24 +110,26 @@ firmwareWait(uint64_t since)
 		IOSleep(1);
 	}
 	absolutetime_to_nanoseconds(mach_absolute_time() - since, &passed);
-	return passed < 500 * NSEC_PER_MSEC;
+	return passed < most;
 }
 
 /*
  * The reply overwrites `words`. Kexts, limited to the messages in BCM2712FirmwareCalls.h, use
  * callPlatformFunction("bcm2712-firmware", false, (void *)tag, words, (void *)count, NULL).
+ * Messages that change the bootloader's EEPROM need the tag again in place of NULL.
  */
 IOReturn
 BCM2712PlatformExpert::firmwareProperty(uint32_t tag, uint32_t *words, uint32_t count)
 {
 	volatile uint32_t *mail = (volatile uint32_t *)_mail, *message = (volatile uint32_t *)_message;
 	const uint32_t kEmpty = 1u << 30, kFull = 1u << 31, mine = (uint32_t)message_place() | 8;
+	const uint64_t most = (PiFirmware::isBootloaderTag(tag) ? 3000 : 500) * NSEC_PER_MSEC;
 	IOReturn result = kIOReturnTimeout;
 
 	if (_mail == 0 || _message == 0 || _mailLock == nullptr) {
 		return kIOReturnUnsupported;
 	}
-	if (count == 0 || count > 58) {
+	if (count == 0 || count > PiFirmware::firmwareWordsMax(tag)) {
 		return kIOReturnBadArgument;
 	}
 	IOLockLock(_mailLock);
@@ -141,7 +146,7 @@ BCM2712PlatformExpert::firmwareProperty(uint32_t tag, uint32_t *words, uint32_t 
 				_mailOwed = false;
 			}
 		} else if (_mailOwed && more) {
-			more = firmwareWait(since);
+			more = firmwareWait(since, most);
 		} else {
 			break;
 		}
@@ -164,7 +169,7 @@ BCM2712PlatformExpert::firmwareProperty(uint32_t tag, uint32_t *words, uint32_t 
 		mail[8] = mine;
 		_mailOwed = true;
 		since = mach_absolute_time();
-		for (more = true;; more = firmwareWait(since)) {
+		for (more = true;; more = firmwareWait(since, most)) {
 			if (!(mail[6] & kEmpty) && mail[0] == mine) {
 				_mailOwed = false;
 				__asm__ volatile ("dsb sy");
@@ -189,10 +194,10 @@ BCM2712PlatformExpert::callPlatformFunction(const OSSymbol *name, bool wait, voi
 	if (name != nullptr && name->isEqualTo("bcm2712-firmware")) {
 		const uint32_t tag = (uint32_t)(uintptr_t)a, count = (uint32_t)(uintptr_t)c;
 		uint32_t *words = (uint32_t *)b;
-		if (words == nullptr || count == 0 || count > 58) {
+		if (words == nullptr || count == 0 || count > PiFirmware::firmwareWordsMax(tag)) {
 			return kIOReturnBadArgument;
 		}
-		if (!PiFirmware::firmwareCallAllowed(tag, words, count)) {
+		if (!PiFirmware::firmwareCallAllowed(tag, words, count, (uint32_t)(uintptr_t)d == tag)) {
 			/* Logged once per tag, at most eight. */
 			for (auto &refused : _mailRefused) {
 				if (OSCompareAndSwap(0, tag == 0 ? ~0u : tag, &refused)) {
@@ -233,7 +238,7 @@ BCM2712PlatformExpert::start(IOService *provider)
 	if (firmware != nullptr) {
 		_mailLock = IOLockAlloc();
 		_mail = ml_io_map(kMailbox, 0x40);
-		_message = ml_io_map(message_place(), 0x100);
+		_message = ml_io_map(message_place(), kMessageSize);
 		OSSafeReleaseNULL(firmware);
 	}
 
@@ -346,6 +351,19 @@ const char *
 BCM2712PlatformExpert::excludeList(void)
 {
 	/* Not 'cpus': Apple's tracing tools look for a service of that name, with the processors below it. */
+	/*
+	 * 'defaults' only in Recovery, where the installer needs the AP nonce driver that matches it. AppleImage4 matches it
+	 * too and then waits for an IOAESAccelerator, which this board does not have: the registry stays busy.
+	 */
+	DTEntry chosen;
+	const char *environment;
+	unsigned int size;
+
+	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+	    SecureDTGetProperty(chosen, "osenvironment", (const void **)&environment, &size) == kSuccess &&
+	    size >= sizeof("recoveryos") && strncmp(environment, "recoveryos", sizeof("recoveryos")) == 0) {
+		return "('chosen', 'options')";
+	}
 	return "('chosen', 'defaults', 'options')";
 }
 
