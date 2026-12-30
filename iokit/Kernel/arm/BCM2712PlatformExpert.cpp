@@ -85,6 +85,52 @@ message_place(void)
 	return (gDramBase & ~0x3ffffffful) + (gLowPhysSize != 0 ? kMessageBelowPiece : kMessage);
 }
 
+extern "C" unsigned long gPhysBase, gPhysSize, gLowPhysBase, gDramSize;
+static bool
+overlaps(uint64_t base, uint64_t size, uint64_t other, uint64_t other_size)
+{
+	return base < other + other_size && other < base + size;
+}
+
+/*
+ * IOSurface maps the memory of the node /vram and lets programs draw there, whatever its address is.
+ * It waits forever for the node's nub, so a wrong node has to leave the tree.
+ */
+static void
+check_picture_memory(void)
+{
+	IORegistryEntry *node = IORegistryEntry::fromPath("/vram", gIODTPlane);
+	if (node == nullptr) {
+		return;
+	}
+	OSData *reg = OSDynamicCast(OSData, node->getProperty("reg"));
+	uint64_t base = 0;
+	uint32_t size = 0;
+	const char *wrong = nullptr;
+	if (reg == nullptr || reg->getLength() != sizeof(base) + sizeof(size)) {
+		wrong = "its reg is not 12 bytes";
+	} else {
+		const uint8_t *bytes = (const uint8_t *)reg->getBytesNoCopy();
+		memcpy(&base, bytes, sizeof(base));
+		memcpy(&size, bytes + sizeof(base), sizeof(size));
+		if (base == 0) {
+			wrong = "the loader has not filled in the address";
+		} else if (size == 0 || ((base | size) & PAGE_MASK) != 0) {
+			wrong = "it is not whole pages";
+		} else if (base < gDramBase || base - gDramBase >= gDramSize || size > gDramSize - (base - gDramBase)) {
+			wrong = "it is not in the board's memory";
+		} else if (overlaps(base, size, gPhysBase, gPhysSize) || overlaps(base, size, gLowPhysBase, gLowPhysSize) ||
+		    overlaps(base, size, message_place(), kMessageSize)) {
+			wrong = "the kernel uses that memory";
+		}
+	}
+	if (wrong != nullptr) {
+		printf("BCM2712: /vram is ignored: %s (0x%llx, 0x%x bytes)\n", wrong, base, size);
+		node->detachAll(gIODTPlane);
+	}
+	node->release();
+}
+
 static long
 uptime_seconds(void)
 {
@@ -242,6 +288,7 @@ BCM2712PlatformExpert::start(IOService *provider)
 		OSSafeReleaseNULL(firmware);
 	}
 
+	check_picture_memory();
 	bool result = super::start(provider);
 	if (result) {
 		bcm2712_entropy_start();

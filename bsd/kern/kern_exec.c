@@ -7073,22 +7073,28 @@ extern uint64_t dyld_flags;
 #define DYLD_SKIP_IGNITION 0x8
 /*
  * In launchd dyld runs ignition, which mounts the cryptex with the shared cache. Without a cryptex ignition stops the
- * start, so it is skipped if the system volume has the cache itself. The root volume can change between two launchds.
+ * start, so it is skipped if the system volume has the cache itself, or no folder for cryptexes, as the memory disk of
+ * Apple's installer. The root volume can change between two launchds.
  */
 static uint64_t
 dyld_flags_for_launchd(void)
 {
-	uint64_t flags = 0;
-	vnode_t cache = NULLVP;
+	uint64_t flags = DYLD_FORCE_CUSTOMER_CACHE | DYLD_SKIP_IGNITION;
+	const char *where = "not there, and no cryptex can be";
+	vnode_t found = NULLVP;
 
 	if (PE_parse_boot_argn("dyld_flags", &flags, sizeof(flags))) {
 		return dyld_flags;
 	}
-	if (vnode_lookup("/System/Library/dyld/dyld_shared_cache_arm64e", 0, &cache, vfs_context_kernel()) == 0) {
-		vnode_put(cache);
-		flags = DYLD_FORCE_CUSTOMER_CACHE | DYLD_SKIP_IGNITION;
+	if (vnode_lookup("/System/Library/dyld/dyld_shared_cache_arm64e", 0, &found, vfs_context_kernel()) == 0) {
+		vnode_put(found);
+		where = "on the system volume";
+	} else if (vnode_lookup("/System/Cryptexes", 0, &found, vfs_context_kernel()) == 0) {
+		vnode_put(found);
+		where = "left to ignition";
+		flags = 0;
 	}
-	printf("launchd: the shared cache is %s\n", flags != 0 ? "on the system volume" : "left to ignition");
+	printf("launchd: the shared cache is %s\n", where);
 	return flags;
 }
 #endif
