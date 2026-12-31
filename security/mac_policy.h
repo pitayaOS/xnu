@@ -701,6 +701,48 @@ typedef int mpo_exc_action_check_exception_send_t(
 	struct exception_action *action,
 	struct label *exclabel
 	);
+
+/**
+ *  @brief Check whether an exception may be sent, with what it is and to whom it goes (macOS 27)
+ *  @param crashlabel The crashing process's label
+ *  @param action Exception action
+ *  @param exclabel Policy label for exception action
+ *  @param exception The kind of exception, EXC_...
+ *  @param code Its codes
+ *  @param codeCnt How many
+ *  @param receiver Whoever gets it; all ones if that is not known
+ *
+ *  Asked before exc_action_check_exception_send.
+ *
+ *  @return Return 0 if access is granted, EPERM otherwise.
+ */
+typedef int mpo_exc_action_check_exception_send2_t(
+	struct label *crashlabel,
+	struct exception_action *action,
+	struct label *exclabel,
+	int exception,
+	int64_t *code,
+	mach_msg_type_number_t codeCnt,
+	audit_token_t receiver
+	);
+
+/**
+ *  @brief Check whether a thread's registers may be set by a program (macOS 27)
+ *  @param actor Who sets them
+ *  @param target The thread's task
+ *  @param flavor Which registers
+ *  @param state Their new values, as the program gave them
+ *  @param state_count How many words
+ *
+ *  @return Return 0 if access is granted, otherwise an appropriate value for errno.
+ */
+typedef int mpo_thread_check_set_state_t(
+	audit_token_t actor,
+	struct task *target,
+	int flavor,
+	thread_state_t state,
+	mach_msg_type_number_t state_count
+	);
 /**
  *  @brief Associate an exception action label
  *  @param action Exception action to label
@@ -3984,7 +4026,7 @@ typedef int mpo_proc_check_settid_t(
  *    this hook.
  *  - Only called on macOS.
  */
-typedef void mpo_proc_notify_service_port_derive_t(
+typedef int mpo_proc_check_service_port_derive_t(
 	kauth_cred_t cred,
 	struct mach_service_port_info *sp_info
 	);
@@ -4459,7 +4501,8 @@ typedef int mpo_vnode_check_lookup_preflight_t(
 	struct vnode *dvp,
 	struct label *dlabel,
 	const char *path,
-	size_t pathlen
+	size_t pathlen,
+	uint32_t flags  /* macOS 27: how the path is looked up; always 0 here */
 	);
 
 /**
@@ -4587,6 +4630,44 @@ typedef int mpo_vnode_check_readlink_t(
 	kauth_cred_t cred,
 	struct vnode *vp,
 	struct label *label
+	);
+
+/**
+ *  @brief Access control check for read link, with what is known of its place (macOS 27)
+ *  @param cred Subject credential
+ *  @param dvp The directory the link lies in, or NULL
+ *  @param dlabel Policy label for dvp, or NULL
+ *  @param vp The link
+ *  @param label Policy label for vp
+ *  @param cnp The link's name in dvp, or NULL
+ *  @param flags Not used, always 0
+ *
+ *  Asked before vnode_check_readlink. A policy that has only one of the two is asked by that one.
+ *
+ *  @return Return 0 if access is granted, otherwise an appropriate value for errno.
+ */
+typedef int mpo_vnode_check_readlink2_t(
+	kauth_cred_t cred,
+	struct vnode *dvp,
+	struct label *dlabel,
+	struct vnode *vp,
+	struct label *label,
+	struct componentname *cnp,
+	uint32_t flags
+	);
+
+/**
+ *  @brief Access control check for coalition_info() (macOS 27)
+ *  @param cred Subject credential
+ *  @param flavor What is asked or set, COALITION_INFO_...
+ *  @param cid The coalition
+ *
+ *  @return Return 0 if access is granted, otherwise an appropriate value for errno.
+ */
+typedef int mpo_proc_check_coalition_info_t(
+	kauth_cred_t cred,
+	uint32_t flavor,
+	uint64_t cid
 	);
 /**
  *  @brief Access control check for rename
@@ -5654,7 +5735,7 @@ typedef void mpo_vnode_notify_swap_t(
  *  Policies may use this hook to prepare state that must be held across
  *  the rename operation itself.
  */
-typedef void mpo_vnode_notify_will_rename_swap_t(
+typedef void mpo_vnode_notify_begin_rename_swap_t(
 	kauth_cred_t cred,
 	struct vnode *v1,
 	struct label *vl1,
@@ -5670,9 +5751,9 @@ typedef void mpo_vnode_notify_will_rename_swap_t(
  *  @param v2 Second vnode of the swap
  *  @param vl2 Policy label for v2
  *
- *  The counterpart of mpo_vnode_notify_will_rename_swap, called right after the
+ *  The counterpart of mpo_vnode_notify_begin_rename_swap, called right after the
  *  filesystem's operation, whether it succeeded or not. The Sandbox kext of
- *  macOS 26.7.5 releases here what it locked there; with 26.5 this is reserved16.
+ *  macOS 26.7.5 and 27 releases here what it locked there; with 26.5 this is reserved16.
  */
 typedef void mpo_vnode_notify_end_rename_swap_t(
 	kauth_cred_t cred,
@@ -6081,12 +6162,12 @@ struct mac_policy_ops {
 	mpo_file_notify_close_t                 *mpo_file_notify_close;
 
 	mpo_proc_check_launch_constraints_t     *mpo_proc_check_launch_constraints;
-	mpo_proc_notify_service_port_derive_t   *mpo_proc_notify_service_port_derive;
+	mpo_proc_check_service_port_derive_t    *mpo_proc_check_service_port_derive;
 	mpo_proc_check_set_task_exception_port_t *mpo_proc_check_set_task_exception_port;
 	mpo_proc_check_set_thread_exception_port_t *mpo_proc_check_set_thread_exception_port;
 
-	mpo_reserved_hook_t                     *mpo_reserved08;
-	mpo_reserved_hook_t                     *mpo_reserved09;
+	mpo_thread_check_set_state_t            *mpo_thread_check_set_state;
+	mpo_exc_action_check_exception_send2_t  *mpo_exc_action_check_exception_send2;
 	mpo_reserved_hook_t                     *mpo_reserved10;
 	mpo_reserved_hook_t                     *mpo_reserved11;
 	mpo_reserved_hook_t                     *mpo_reserved12;
@@ -6094,9 +6175,9 @@ struct mac_policy_ops {
 	mpo_reserved_hook_t                     *mpo_reserved14;
 	mpo_reserved_hook_t                     *mpo_reserved15;
 	mpo_vnode_notify_end_rename_swap_t      *mpo_vnode_notify_end_rename_swap;
-	mpo_reserved_hook_t                     *mpo_reserved17;
+	mpo_vnode_check_readlink2_t             *mpo_vnode_check_readlink2;
 	mpo_reserved_hook_t                     *mpo_reserved18;
-	mpo_vnode_notify_will_rename_swap_t     *mpo_vnode_notify_will_rename_swap;
+	mpo_vnode_notify_begin_rename_swap_t    *mpo_vnode_notify_begin_rename_swap;
 	mpo_reserved_hook_t                     *mpo_reserved20;
 	mpo_reserved_hook_t                     *mpo_reserved21;
 	mpo_reserved_hook_t                     *mpo_reserved22;
@@ -6210,7 +6291,7 @@ struct mac_policy_ops {
 
 	mpo_proc_check_debug_t                  *mpo_proc_check_debug;
 	mpo_proc_check_fork_t                   *mpo_proc_check_fork;
-	mpo_reserved_hook_t                     *mpo_reserved61;
+	mpo_proc_check_coalition_info_t         *mpo_proc_check_coalition_info;
 	mpo_reserved_hook_t                     *mpo_reserved62;
 	mpo_proc_check_getaudit_t               *mpo_proc_check_getaudit;
 	mpo_proc_check_getauid_t                *mpo_proc_check_getauid;

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 /*-
  * Copyright (c) 1999, 2000, 2001, 2002 Robert N. M. Watson
@@ -76,6 +77,7 @@
 #include <sys/vnode_internal.h>
 #include <mach/mach_types.h>
 #include <kern/task.h>
+#include <kern/macos27.h>
 #include <kern/zalloc.h>
 
 #include <os/hash.h>
@@ -399,11 +401,13 @@ mac_proc_check_remote_thread_create(struct task *task, int flavor, thread_state_
 	return error;
 }
 
-void
-mac_proc_notify_service_port_derive(struct mach_service_port_info *sp_info)
+int
+mac_proc_check_service_port_derive(struct mach_service_port_info *sp_info)
 {
-	MAC_PERFORM(proc_notify_service_port_derive,
-	    current_cached_proc_cred(PROC_NULL), sp_info);
+	int error;
+
+	MAC_CHECK(proc_check_service_port_derive, current_cached_proc_cred(PROC_NULL), sp_info);
+	return error;
 }
 
 int
@@ -944,6 +948,9 @@ mac_proc_check_launch_constraints(proc_t curp, struct image_params *imgp, os_rea
 		struct _posix_spawnattr *psa = (struct _posix_spawnattr *) imgp->ip_px_sa;
 		struct launch_constraint_data lcd;
 		lcd.launch_type = CS_LAUNCH_TYPE_NONE;
+		lcd.is_exec = (imgp->ip_flags & IMGPF_EXEC) != 0;
+		lcd.caller_is_platform_binary = (imgp->ip_flags2 & IMGPF2_CALLER_PLATFORM) != 0;
+		lcd.caller_is_xpc_launcher = (imgp->ip_flags2 & IMGPF2_CALLER_XPC_LAUNCHER) != 0;
 
 		/* Check to see if psa_launch_type was initalized */
 		if (psa != (struct _posix_spawnattr*)NULL) {
@@ -1020,5 +1027,25 @@ policy_fail:
 		kfree_data(fatal_failure_desc, fatal_failure_desc_len);
 	}
 
+	return error;
+}
+
+int
+mac_proc_check_coalition_info(proc_t p, uint32_t flavor, uint64_t cid)
+{
+	int error;
+
+	if (!macos27) {
+		return 0;
+	}
+#if SECURITY_MAC_CHECK_ENFORCE
+	if (!mac_proc_enforce) {
+		return 0;
+	}
+#endif
+	if (!mac_proc_check_enforce(p)) {
+		return 0;
+	}
+	MAC_CHECK(proc_check_coalition_info, current_cached_proc_cred(p), flavor, cid);
 	return error;
 }

@@ -55,6 +55,7 @@
 #include <debug.h>
 
 #include <kern/ipc_tt.h>
+#include <kern/macos27.h>
 #include <kern/kalloc.h>
 #include <kern/thread_call.h>
 
@@ -704,9 +705,9 @@ vm_shared_region_create(
 #if defined(__arm64__)
 		case CPU_TYPE_ARM64:
 			base_address = SHARED_REGION_BASE_ARM64;
-			size = SHARED_REGION_SIZE_ARM64;
+			size = shared_region_size();
 			pmap_nesting_start = SHARED_REGION_NESTING_BASE_ARM64;
-			pmap_nesting_size = SHARED_REGION_NESTING_SIZE_ARM64;
+			pmap_nesting_size = size;
 			break;
 #else
 		case CPU_TYPE_I386:

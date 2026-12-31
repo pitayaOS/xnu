@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 
 #include <IOKit/system.h>
@@ -9402,3 +9403,13 @@ OSMetaClassDefineReservedUnused(IOService, 44);
 OSMetaClassDefineReservedUnused(IOService, 45);
 OSMetaClassDefineReservedUnused(IOService, 46);
 OSMetaClassDefineReservedUnused(IOService, 47);
+
+/* macOS 27: the call of callPlatformFunction() for drivers outside the kernel. Not supported here. */
+extern "C" kern_return_t
+macos27_CallPlatformFunction(OSString *, bool, OSDictionary *, OSDictionary **, int (*)(OSMetaClassBase *, IORPC))
+__asm("__ZN9IOService20CallPlatformFunctionEP8OSStringbP12OSDictionaryPS3_PFiP15OSMetaClassBase5IORPCE");
+kern_return_t
+macos27_CallPlatformFunction(OSString *, bool, OSDictionary *, OSDictionary **, int (*)(OSMetaClassBase *, IORPC))
+{
+	return kIOReturnUnsupported;
+}

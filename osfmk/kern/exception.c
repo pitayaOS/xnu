@@ -77,6 +77,7 @@
 #include <ipc/ipc_machdep.h>
 
 #include <kern/ipc_tt.h>
+#include <kern/macos27.h>
 #include <kern/task.h>
 #include <kern/thread.h>
 #include <kern/processor.h>
@@ -283,10 +284,23 @@ exception_deliver(
 	 */
 
 	/* The global exception-to-signal translation port is safe to be an exception handler. */
-	if (is_ux_handler_port(exc_port) == FALSE &&
-	    mac_exc_action_check_exception_send(task, excp) != 0) {
-		kr = KERN_FAILURE;
-		goto out_release_right;
+	if (is_ux_handler_port(exc_port) == FALSE) {
+		audit_token_t receiver;
+		task_t receiver_task = TASK_NULL;
+
+		memset(&receiver, 0xff, sizeof(receiver));
+		if (macos27) {
+			ip_mq_lock(exc_port);
+			(void)ipc_port_get_receiver_task_locked(exc_port, &receiver_task);
+			if (receiver_task != TASK_NULL) {
+				task_get_audit_token(receiver_task, &receiver);
+			}
+			ip_mq_unlock(exc_port);
+		}
+		if (mac_exc_action_check_exception_send(task, excp, exception, code, codeCnt, receiver) != 0) {
+			kr = KERN_FAILURE;
+			goto out_release_right;
+		}
 	}
 #endif
 

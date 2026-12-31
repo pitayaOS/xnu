@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1993, David Greenman
  * All rights reserved.
@@ -170,5 +171,9 @@ struct image_params {
 #define IMGPF2_SB_TRUE                          0x00000001      /* Binary is a simulator binary */
 #define IMGPF2_SB_FALSE                         0x00000002      /* Binary is not a simulator binary */
 #endif /* __x86_64__ */
+
+/* Who asked for the new program, for its launch constraints (macOS 27.3) */
+#define IMGPF2_CALLER_PLATFORM                  0x00000004      /* a platform binary */
+#define IMGPF2_CALLER_XPC_LAUNCHER              0x00000008      /* signed as com.apple.xpc.launchd or com.apple.xpc.proxy */
 
 #endif  /* !_SYS_IMGACT */

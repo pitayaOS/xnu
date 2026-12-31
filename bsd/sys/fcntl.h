@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*-
  * Copyright (c) 1983, 1990, 1993
@@ -400,6 +401,7 @@
 
 #if __DARWIN_C_LEVEL >= 200809L
 #define F_DUPFD_CLOEXEC         67      /* mark the dup with FD_CLOEXEC */
+#define F_DUPFD_CLOFORK         115     /* mark the dup with FD_CLOFORK */
 #endif
 
 /* file descriptor flags (F_GETFD, F_SETFD) */

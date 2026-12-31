@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md.
 __ZN9IOService8CopyNameEPP8OSStringPFiP15OSMetaClassBase5IORPCE
 
 __ZN12IODMACommand8DispatchE5IORPC
@@ -1991,6 +1992,7 @@ _gIOPlatformActiveActionKey
 _gIOPlatformHaltRestartActionKey
 _gIOPlatformPanicActionKey
 _gIOPlatformQuiesceActionKey
+_gIOPlatformRootUnmountActionKey
 _gIOPlatformSleepActionKey
 _gIOPlatformWakeActionKey
 _gIOPowerPlane
@@ -2027,3 +2029,4 @@ __ZN14IOPMrootDomain20copyWakeReasonStringEPcm
 __ZN23IOMultiMemoryDescriptor12setPurgeableEjPj
 __ZN23IOMultiMemoryDescriptor18getPhysicalSegmentEyPyj
 __ZN23IOMultiMemoryDescriptor5doMapEP7_vm_mapPyjyy
+__ZN9IOService20CallPlatformFunctionEP8OSStringbP12OSDictionaryPS3_PFiP15OSMetaClassBase5IORPCE

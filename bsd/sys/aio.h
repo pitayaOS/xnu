@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  *	File:	sys/aio.h
  *	Author:	Umesh Vaishampayan [umeshv@apple.com]
@@ -139,6 +140,8 @@ struct user32_aiocb {
 #define LIO_NOP                 0x0     /* option indicating that no transfer is requested */
 #define LIO_READ                0x1             /* option requesting a read */
 #define LIO_WRITE               0x2             /* option requesting a write */
+#define LIO_READV               0x3             /* option requesting a vectored read */
+#define LIO_WRITEV              0x4             /* option requesting a vectored write */
 
 /*
  * lio_listio() modes

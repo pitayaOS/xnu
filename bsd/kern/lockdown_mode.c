@@ -19,10 +19,15 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <libkern/libkern.h>
 #include <sys/sysctl.h>
+#include <sys/codesign.h>
 #include <sys/lockdown_mode.h>
+#include <sys/proc.h>
+#include <kern/task.h>
+#include <IOKit/IOBSD.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOKitKeysPrivate.h>
 
@@ -99,6 +104,23 @@ get_lockdown_mode_state(void)
 
 	return lockdown_mode_state;
 }
+
+/*
+ * macOS 27: the same state under a name of its own, for Apple's programs and for those with the entitlement. Its libsystem_darwin ends a program that cannot read it.
+ */
+static int
+sysctl_lockdown_mode_state_public SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	if (!csproc_get_platform_binary(current_proc()) && current_task() != kernel_task &&
+	    !IOCurrentTaskHasEntitlement("com.apple.developer.lockdown-mode.state")) {
+		return EPERM;
+	}
+	const int state = get_lockdown_mode_state();
+
+	return SYSCTL_OUT(req, &state, sizeof(state));
+}
+SYSCTL_PROC(_security_mac, OID_AUTO, lockdown_mode_state_public, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, 0, 0, sysctl_lockdown_mode_state_public, "I", "Lockdown Mode state (public)");
 
 void
 enable_lockdown_mode(void)

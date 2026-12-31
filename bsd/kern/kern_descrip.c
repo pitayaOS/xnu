@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995, 1997 Apple Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1989, 1991, 1993
@@ -114,6 +115,7 @@
 #include <kern/ipc_kobject.h>
 #include <kern/ipc_misc.h>
 #include <kern/ast.h>
+#include <kern/macos27.h>
 
 #include <vm/vm_protos.h>
 #include <mach/mach_port.h>
@@ -2517,6 +2519,8 @@ sys_dup(proc_t p, struct dup_args *uap, int32_t *retval)
  * Implicit returns:
  *		*retval (modified)		The new descriptor
  */
+static int dup_to(proc_t p, kauth_cred_t p_cred, int old, int new, fileproc_flags_t fp_flags, int *retval);
+
 int
 sys_dup2(proc_t p, struct dup2_args *uap, int32_t *retval)
 {
@@ -2525,8 +2529,26 @@ sys_dup2(proc_t p, struct dup2_args *uap, int32_t *retval)
 	return dup2(p, p_cred, uap->from, uap->to, retval);
 }
 
+/* As dup2(), but the two must differ, and the new descriptor gets the flags at once: O_CLOEXEC, O_CLOFORK. */
+int
+dup3(proc_t p, struct dup3_args *uap, int32_t *retval)
+{
+	const fileproc_flags_t fp_flags = ((uap->flags & O_CLOEXEC) ? FP_CLOEXEC : 0) | ((uap->flags & O_CLOFORK) ? FP_CLOFORK : 0);
+
+	if ((uap->flags & ~(O_CLOEXEC | O_CLOFORK)) != 0 || uap->from == uap->to) {
+		return EINVAL;
+	}
+	return dup_to(p, current_cached_proc_cred(p), uap->from, uap->to, fp_flags, retval);
+}
+
 int
 dup2(proc_t p, kauth_cred_t p_cred, int old, int new, int *retval)
+{
+	return dup_to(p, p_cred, old, new, 0, retval);
+}
+
+static int
+dup_to(proc_t p, kauth_cred_t p_cred, int old, int new, fileproc_flags_t fp_flags, int *retval)
 {
 	struct filedesc *fdp = &p->p_fd;
 	struct fileproc *fp, *nfp;
@@ -2605,7 +2627,7 @@ closeit:
 		panic("dup2: unreserved fileflags with new %d", new);
 	}
 #endif
-	error = finishdup(p, p_cred, old, new, 0, retval);
+	error = finishdup(p, p_cred, old, new, fp_flags, retval);
 	fp_drop(p, old, fp, 1);
 	proc_fdunlock(p);
 
@@ -2901,6 +2923,7 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 	switch (cmd) {
 	case F_DUPFD:
 	case F_DUPFD_CLOEXEC:
+	case F_DUPFD_CLOFORK:
 		if (fp_isguarded(fp, GUARD_DUP)) {
 			error = fp_guard_exception(p, fd, fp, kGUARD_EXC_DUP);
 			goto out;
@@ -2916,16 +2939,26 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 		}
 		p_cred = current_cached_proc_cred(p);
 		error = finishdup(p, p_cred, fd, i,
-		    cmd == F_DUPFD_CLOEXEC ? FP_CLOEXEC : 0, retval);
+		    cmd == F_DUPFD_CLOEXEC ? FP_CLOEXEC : cmd == F_DUPFD_CLOFORK ? FP_CLOFORK : 0, retval);
 		goto out;
 
 	case F_GETFD:
 		*retval = (fp->fp_flags & FP_CLOEXEC) ? FD_CLOEXEC : 0;
+		if (macos27 && (fp->fp_flags & FP_CLOFORK)) {
+			*retval |= FD_CLOFORK;
+		}
 		error = 0;
 		goto out;
 
 	case F_SETFD:
 		AUDIT_ARG(value32, (uint32_t)uap->arg);
+		if (macos27) {
+			if (uap->arg & FD_CLOFORK) {
+				fp->fp_flags |= FP_CLOFORK;
+			} else if (!fp->fp_guard_attrs) {        /* a guarded one keeps the flag */
+				fp->fp_flags &= ~FP_CLOFORK;
+			}
+		}
 		if (uap->arg & FD_CLOEXEC) {
 			fp->fp_flags |= FP_CLOEXEC;
 			error = 0;

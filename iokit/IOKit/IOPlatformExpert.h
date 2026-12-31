@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1998 Apple Computer, Inc.  All rights reserved.
  *
@@ -210,6 +211,14 @@ extern const OSSymbol *gIOPlatformHaltRestartActionKey;
  * leading to the loss of field reports about customer issues.
  */
 extern const OSSymbol *gIOPlatformPanicActionKey;
+
+/*
+ * IOPlatformRootUnmountAction
+ *
+ * New in macOS 27, whose AppleSEPManager does not link without it. Only the
+ * name is here: this kernel runs no action when the root is unmounted.
+ */
+extern const OSSymbol *gIOPlatformRootUnmountActionKey;
 
 class IORangeAllocator;
 class IONVRAMController;

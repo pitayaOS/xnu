@@ -4,7 +4,8 @@
 #
 #   tools/bcm2712/build.sh [DEVELOPMENT|RELEASE] [BCM2712|BCM2711]        default: DEVELOPMENT BCM2712
 #
-# Needs an Apple silicon Mac with Xcode and Apple's Kernel Debug Kit 26.5 (25F71).
+# Needs an Apple silicon Mac with Xcode and Apple's Kernel Debug Kit of the macOS that the kernel is for:
+# 26.5 (25F71), or 27.3.1 (26C91) with KDKROOT.
 # The other sources are downloaded from Apple's GitHub and bearssl.org.
 # Everything is written to BUILD/. Delete it to start over.
 #
@@ -52,7 +53,7 @@ xcodebuild -version >/dev/null 2>&1 || die "Xcode is missing (the Command Line T
 platform_headers="$KDKROOT/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/platform"
 for f in "$platform_headers/CoreEntitlements/V2/API.h" "$KDKROOT/System/Library/KernelSupport/CoreEntitlements/V2/Kernel.h"; do
 	[ -f "$f" ] || die "not found: $f
-Install the Kernel Debug Kit 26.5 (25F71) from https://developer.apple.com/download/all/ or set KDKROOT"
+Install the Kernel Debug Kit from https://developer.apple.com/download/all/, 26.5 (25F71) for macOS 26, or set KDKROOT to another one"
 done
 
 # GNU tools from Homebrew break the build.

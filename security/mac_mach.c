@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <mach/exception_types.h>
 #include <mach/mach_types.h>
@@ -38,6 +39,7 @@
 #include <sys/kauth.h>
 
 #include <kern/task.h>
+#include <kern/macos27.h>
 #include <kern/telemetry.h>
 
 #include <security/mac_framework.h>
@@ -482,7 +484,8 @@ mac_exc_create_label_for_current_proc(void)
 // Exception handler policy checking, may sleep.
 
 int
-mac_exc_action_check_exception_send(struct task *victim_task, struct exception_action *action)
+mac_exc_action_check_exception_send(struct task *victim_task, struct exception_action *action,
+    int exception, int64_t *code, mach_msg_type_number_t codeCnt, audit_token_t receiver)
 {
 	int error = 0;
 
@@ -503,12 +506,37 @@ mac_exc_action_check_exception_send(struct task *victim_task, struct exception_a
 		return EPERM;
 	}
 
-	MAC_CHECK(exc_action_check_exception_send, label, action, mac_exc_label(action));
+	/* EndpointSecurity of macOS 27 has only the second one, others only the first: a no of either counts. */
+	if (macos27) {
+		MAC_CHECK(exc_action_check_exception_send2, label, action, mac_exc_label(action), exception, code, codeCnt, receiver);
+	}
+	if (error == 0) {
+		MAC_CHECK(exc_action_check_exception_send, label, action, mac_exc_label(action));
+	}
 
 	if (bsd_label != NULL) {
 		mac_exc_free_label(bsd_label);
 	}
 
+	return error;
+}
+
+/* actor: NULL for the current task */
+int
+mac_thread_check_set_state(audit_token_t *actor, struct task *target, int flavor, thread_state_t state, mach_msg_type_number_t state_count)
+{
+	audit_token_t who;
+	int error;
+
+	if (!macos27) {
+		return 0;
+	}
+	if (actor != NULL) {
+		who = *actor;
+	} else {
+		task_get_audit_token(current_task(), &who);
+	}
+	MAC_CHECK(thread_check_set_state, who, target, flavor, state, state_count);
 	return error;
 }
 

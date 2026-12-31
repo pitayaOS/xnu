@@ -7788,7 +7788,6 @@ readlinkat_internal(vfs_context_t ctx, int fd, vnode_t lnk_vp, user_addr_t path,
 		}
 		vp = nd.ni_vp;
 		put_vnode = true;
-		nameidone(&nd);
 	}
 
 	auio = uio_createwithbuffer(1, 0, bufseg, UIO_READ,
@@ -7798,7 +7797,8 @@ readlinkat_internal(vfs_context_t ctx, int fd, vnode_t lnk_vp, user_addr_t path,
 		error = EINVAL;
 	} else {
 #if CONFIG_MACF
-		error = mac_vnode_check_readlink(ctx, vp);
+		/* The directory is not held here; the name is, until nameidone() */
+		error = mac_vnode_check_readlink(ctx, NULL, vp, put_vnode ? &nd.ni_cnd : NULL, 0);
 #endif
 		if (error == 0) {
 			error = vnode_authorize(vp, NULL, KAUTH_VNODE_READ_DATA,
@@ -7810,6 +7810,7 @@ readlinkat_internal(vfs_context_t ctx, int fd, vnode_t lnk_vp, user_addr_t path,
 	}
 
 	if (put_vnode) {
+		nameidone(&nd);
 		vnode_put(vp);
 	}
 
@@ -7941,12 +7942,11 @@ chflags1(vnode_t vp, int flags, vfs_context_t ctx)
 /*
  * Change flags of a file given a path name.
  */
-/* ARGSUSED */
-int
-chflags(__unused proc_t p, struct chflags_args *uap, __unused int32_t *retval)
+static int
+fchflagsat_internal(vfs_context_t ctx, int fd, user_addr_t path, int flags, int flag)
 {
+	const int follow = (flag & (AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)) ? NOFOLLOW : FOLLOW;
 	vnode_t vp;
-	vfs_context_t ctx = vfs_context_current();
 	int error;
 	struct nameidata nd;
 	uint32_t wantparent = 0;
@@ -7955,10 +7955,19 @@ chflags(__unused proc_t p, struct chflags_args *uap, __unused int32_t *retval)
 	wantparent = WANTPARENT;
 #endif
 
-	AUDIT_ARG(fflags, uap->flags);
-	NDINIT(&nd, LOOKUP, OP_SETATTR, FOLLOW | AUDITVNPATH1 | wantparent,
-	    UIO_USERSPACE, uap->path, ctx);
-	error = namei(&nd);
+	AUDIT_ARG(fflags, flags);
+	NDINIT(&nd, LOOKUP, OP_SETATTR, follow | AUDITVNPATH1 | wantparent,
+	    UIO_USERSPACE, path, ctx);
+	if (flag & AT_SYMLINK_NOFOLLOW_ANY) {
+		nd.ni_flag |= NAMEI_NOFOLLOW_ANY;
+	}
+	if (flag & AT_RESOLVE_BENEATH) {
+		nd.ni_flag |= NAMEI_RESOLVE_BENEATH;
+	}
+	if (flag & AT_UNIQUE) {
+		nd.ni_flag |= NAMEI_UNIQUE;
+	}
+	error = nameiat(&nd, fd);
 	if (error) {
 		return error;
 	}
@@ -7972,9 +7981,26 @@ chflags(__unused proc_t p, struct chflags_args *uap, __unused int32_t *retval)
 	nameidone(&nd);
 
 	/* we don't vnode_put() here because chflags1 does internally */
-	error = chflags1(vp, uap->flags, ctx);
+	error = chflags1(vp, flags, ctx);
 
 	return error;
+}
+
+/* ARGSUSED */
+int
+chflags(__unused proc_t p, struct chflags_args *uap, __unused int32_t *retval)
+{
+	return fchflagsat_internal(vfs_context_current(), AT_FDCWD, uap->path, uap->flags, 0);
+}
+
+int
+fchflagsat(__unused proc_t p, struct fchflagsat_args *uap, __unused int32_t *retval)
+{
+	if (uap->flag & ~(AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY | AT_RESOLVE_BENEATH | AT_UNIQUE)) {
+		return EINVAL;
+	}
+
+	return fchflagsat_internal(vfs_context_current(), uap->fd, uap->path, uap->flags, uap->flag);
 }
 
 /*
@@ -8840,28 +8866,28 @@ truncate(proc_t p, struct truncate_args *uap, __unused int32_t *retval)
 /*
  * Truncate a file given a file descriptor.
  */
-/* ARGSUSED */
-int
-ftruncate(proc_t p, struct ftruncate_args *uap, int32_t *retval)
+static int
+ftruncate_internal(proc_t p, int fd, off_t length, const guardid_t *guard, int32_t *retval)
 {
 	vnode_t vp = NULLVP;
 	struct fileproc *fp;
 	bool need_vnode_put = false;
 	int error;
 
-	AUDIT_ARG(fd, uap->fd);
+	AUDIT_ARG(fd, fd);
 
-	if ((error = truncate_validate_common(p, uap->length))) {
+	if ((error = truncate_validate_common(p, length))) {
 		return error;
 	}
 
-	if ((error = fp_lookup(p, uap->fd, &fp, 0))) {
+	error = guard != NULL ? fp_lookup_guarded(p, fd, *guard, &fp, 0) : fp_lookup(p, fd, &fp, 0);
+	if (error) {
 		return error;
 	}
 
 	switch (FILEGLOB_DTYPE(fp->fp_glob)) {
 	case DTYPE_PSXSHM:
-		error = pshm_truncate(p, fp, uap->fd, uap->length, retval);
+		error = pshm_truncate(p, fp, fd, length, retval);
 		goto out;
 	case DTYPE_VNODE:
 		break;
@@ -8897,7 +8923,7 @@ ftruncate(proc_t p, struct ftruncate_args *uap, int32_t *retval)
 
 	AUDIT_ARG(vnpath, vp, ARG_VNODE1);
 
-	error = truncate_internal(vp, uap->length, fp->fp_glob->fg_cred,
+	error = truncate_internal(vp, length, fp->fp_glob->fg_cred,
 	    vfs_context_current(), false);
 	if (!error) {
 		fp->fp_glob->fg_flag |= FWASWRITTEN;
@@ -8908,8 +8934,27 @@ out:
 		vnode_put(vp);
 	}
 
-	file_drop(uap->fd);
+	file_drop(fd);
 	return error;
+}
+
+/* ARGSUSED */
+int
+ftruncate(proc_t p, struct ftruncate_args *uap, int32_t *retval)
+{
+	return ftruncate_internal(p, uap->fd, uap->length, NULL, retval);
+}
+
+int
+guarded_ftruncate_np(proc_t p, struct guarded_ftruncate_np_args *uap, int32_t *retval)
+{
+	guardid_t guard;
+	int error;
+
+	if ((error = copyin(uap->guard, &guard, sizeof(guard))) != 0) {
+		return error;
+	}
+	return ftruncate_internal(p, uap->fd, uap->length, &guard, retval);
 }
 
 
@@ -10022,7 +10067,7 @@ skipped_lookup:
 
 #if CONFIG_MACF
 	if (ISSET(flags, VFS_RENAME_SWAP)) {
-		mac_vnode_notify_will_rename_swap(ctx, fvp, tvp);
+		mac_vnode_notify_begin_rename_swap(ctx, fvp, tvp);
 	}
 #endif
 
@@ -11256,6 +11301,13 @@ int
 umask(proc_t p, struct umask_args *uap, int32_t *retval)
 {
 	return umask1(p, uap->newmask, UMASK_NOXSECURITY, retval);
+}
+
+int
+getumask(proc_t p, __unused struct getumask_args *uap, int32_t *retval)
+{
+	*retval = p->p_fd.fd_cmask;
+	return 0;
 }
 
 #define REVOKE_MOUNTED_DEVICE_ENTITLEMENT                               \
@@ -13710,9 +13762,8 @@ outdrop:
 	return error;
 }
 
-/* ARGSUSED */
-int
-fsctl(proc_t p, struct fsctl_args *uap, __unused int32_t *retval)
+static int
+fsctlat_internal(proc_t p, int fd, user_addr_t path, u_long cmd, user_addr_t data, u_int options)
 {
 	int error;
 	struct nameidata nd;
@@ -13720,8 +13771,8 @@ fsctl(proc_t p, struct fsctl_args *uap, __unused int32_t *retval)
 	vnode_t vp = NULL;
 	vfs_context_t ctx = vfs_context_current();
 
-	AUDIT_ARG(cmd, (int)uap->cmd);
-	AUDIT_ARG(value32, uap->options);
+	AUDIT_ARG(cmd, (int)cmd);
+	AUDIT_ARG(value32, options);
 	/* Get the vnode for the file we are getting info on:  */
 	nameiflags = 0;
 	//
@@ -13730,38 +13781,41 @@ fsctl(proc_t p, struct fsctl_args *uap, __unused int32_t *retval)
 	// lest the caller mistakenly thinks the only open is their own (but in
 	// reality it's someone elses).
 	//
-	if (uap->cmd == FSIOC_FD_ONLY_OPEN_ONCE) {
+	if (cmd == FSIOC_FD_ONLY_OPEN_ONCE) {
 		return EINVAL;
 	}
-	if ((uap->options & (FSOPT_NOFOLLOW | FSOPT_NOFOLLOW_ANY)) == 0) {
+	if ((options & (FSOPT_NOFOLLOW | FSOPT_NOFOLLOW_ANY)) == 0) {
 		nameiflags |= FOLLOW;
 	}
-	if (uap->cmd == FSIOC_FIRMLINK_CTL) {
+	if (cmd == FSIOC_FIRMLINK_CTL) {
 		nameiflags |= (CN_FIRMLINK_NOFOLLOW | NOCACHE);
 	}
 	NDINIT(&nd, LOOKUP, OP_FSCTL, nameiflags | AUDITVNPATH1,
-	    UIO_USERSPACE, uap->path, ctx);
-	if (uap->options & FSOPT_NOFOLLOW_ANY) {
+	    UIO_USERSPACE, path, ctx);
+	if (options & FSOPT_NOFOLLOW_ANY) {
 		nd.ni_flag |= NAMEI_NOFOLLOW_ANY;
 	}
-	if (uap->options & FSOPT_UNIQUE) {
+	if (options & FSOPT_RESOLVE_BENEATH) {
+		nd.ni_flag |= NAMEI_RESOLVE_BENEATH;
+	}
+	if (options & FSOPT_UNIQUE) {
 		nd.ni_flag |= NAMEI_UNIQUE;
 	}
 
-	if ((error = namei(&nd))) {
+	if ((error = nameiat(&nd, fd))) {
 		goto done;
 	}
 	vp = nd.ni_vp;
 	nameidone(&nd);
 
 #if CONFIG_MACF
-	error = mac_mount_check_fsctl(ctx, vnode_mount(vp), uap->cmd);
+	error = mac_mount_check_fsctl(ctx, vnode_mount(vp), cmd);
 	if (error) {
 		goto done;
 	}
 #endif
 
-	error = fsctl_internal(p, &vp, uap->cmd, (user_addr_t)uap->data, uap->options, ctx);
+	error = fsctl_internal(p, &vp, cmd, data, options, ctx);
 
 done:
 	if (vp) {
@@ -13769,6 +13823,20 @@ done:
 	}
 	return error;
 }
+
+/* ARGSUSED */
+int
+fsctl(proc_t p, struct fsctl_args *uap, __unused int32_t *retval)
+{
+	return fsctlat_internal(p, AT_FDCWD, uap->path, uap->cmd, (user_addr_t)uap->data, uap->options);
+}
+
+int
+fsctlat(proc_t p, struct fsctlat_args *uap, __unused int32_t *retval)
+{
+	return fsctlat_internal(p, uap->fd, uap->path, uap->cmd, (user_addr_t)uap->data, uap->options);
+}
+
 /* ARGSUSED */
 int
 ffsctl(proc_t p, struct ffsctl_args *uap, __unused int32_t *retval)

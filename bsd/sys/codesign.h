@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifndef _SYS_CODESIGN_H_
 #define _SYS_CODESIGN_H_
@@ -104,6 +105,9 @@ int     cs_entitlements_dictionary_copy(struct proc *, void **);
 int     cs_restricted(struct proc *);
 uint8_t *__counted_by_or_null(CS_CDHASH_LEN) cs_get_cdhash(struct proc *);
 cs_launch_type_t launch_constraint_data_get_launch_type(launch_constraint_data_t lcd);
+bool launch_constraint_data_get_is_exec(launch_constraint_data_t lcd);
+bool launch_constraint_data_get_caller_is_platform_binary(launch_constraint_data_t lcd);
+bool launch_constraint_data_get_caller_is_xpc_launcher(launch_constraint_data_t lcd);
 
 struct cs_blob * csproc_get_blob(struct proc *);
 struct cs_blob * csvnode_get_blob(struct vnode *, off_t);

@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md.
 _Assert
 _MD5Final
 _MD5Init
@@ -784,6 +785,7 @@ _ml_at_interrupt_context
 _ml_get_interrupts_enabled
 _ml_set_interrupts_enabled
 _os_log_coprocessor
+_os_log_coprocessor_with_handle
 _os_log_coprocessor_register_with_type
 _os_log_create
 _os_log_debug_enabled

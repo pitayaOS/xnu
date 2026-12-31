@@ -33,6 +33,7 @@
 #include <kern/kalloc.h>
 #include <kern/assert.h>
 #include <kern/lock_rw.h>
+#include <kern/macos27.h>
 #include <libkern/libkern.h>
 #include <libkern/section_keywords.h>
 #include <libkern/img4/interface.h>
@@ -893,6 +894,42 @@ unload_trust_cache(uuid_t uuid)
 	return ret;
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+/* The types that macOS 27 adds after those of 26. Its AMFI knows them and checks the signature, as with all others. */
+#define TC_TYPE_CRYPTEX1_UPDATE_BRAIN 0x1A
+#define TC_TYPE_CRYPTEX1_BOOT_ROSETTA 0x1B
+#if defined(kLibTrustCacheHasCryptex1BootRosetta)
+/* The kit of macOS 27 has them in its own table. */
+static_assert(kTCTypeCryptex1UpdateBrain == TC_TYPE_CRYPTEX1_UPDATE_BRAIN && kTCTypeCryptex1BootRosetta == TC_TYPE_CRYPTEX1_BOOT_ROSETTA && kTCTypeTotal == TC_TYPE_CRYPTEX1_BOOT_ROSETTA + 1, "another Kernel Debug Kit than those of macOS 26 and 27.3");
+#else
+static_assert(kTCTypeTotal == TC_TYPE_CRYPTEX1_UPDATE_BRAIN, "another Kernel Debug Kit than those of macOS 26 and 27.3");
+
+static const char *const macos27_entitlements[] = { "personalized.cryptex1.update-brain", "cryptex1.boot.rosetta" };
+#endif
+#endif
+
+static TCType_t
+trust_cache_types(void)
+{
+#if defined(ARM64_BOARD_CONFIG_BCM)
+	return macos27 ? TC_TYPE_CRYPTEX1_BOOT_ROSETTA + 1 : TC_TYPE_CRYPTEX1_UPDATE_BRAIN;
+#else
+	return kTCTypeTotal;
+#endif
+}
+
+/* `type` is less than trust_cache_types() */
+static const char *
+trust_cache_entitlement(TCType_t type)
+{
+#if defined(ARM64_BOARD_CONFIG_BCM) && !defined(kLibTrustCacheHasCryptex1BootRosetta)
+	if (type >= kTCTypeTotal) {
+		return macos27_entitlements[type - kTCTypeTotal];
+	}
+#endif
+	return TCTypeConfig[type].entitlementValue;
+}
+
 kern_return_t
 load_trust_cache(
 	const uint8_t *img4_object, const size_t img4_object_len,
@@ -902,7 +939,7 @@ load_trust_cache(
 	kern_return_t ret = KERN_DENIED;
 
 	/* Start from the first valid type and attempt to validate through each */
-	for (type = kTCTypeLTRS; type < kTCTypeTotal; type += 1) {
+	for (type = kTCTypeLTRS; type < trust_cache_types(); type += 1) {
 		ret = load_trust_cache_with_type(
 			type,
 			img4_object, img4_object_len,
@@ -1018,16 +1055,17 @@ load_trust_cache_with_type(
 	if ((type == kTCTypeStatic) || (type == kTCTypeEngineering) || (type == kTCTypeLegacy)) {
 		printf("unable to load trust cache: invalid type: %u\n", type);
 		return KERN_INVALID_ARGUMENT;
-	} else if (type >= kTCTypeTotal) {
+	} else if (type >= trust_cache_types()) {
 		printf("unable to load trust cache: unknown type: %u\n", type);
 		return KERN_INVALID_ARGUMENT;
 	}
 
 	/* Validate entitlement for the calling process */
-	if (TCTypeConfig[type].entitlementValue != NULL) {
+	const char *entitlement = trust_cache_entitlement(type);
+	if (entitlement != NULL) {
 		const bool entitlement_satisfied = IOCurrentTaskHasStringEntitlement(
 			"com.apple.private.pmap.load-trust-cache",
-			TCTypeConfig[type].entitlementValue);
+			entitlement);
 
 		if (entitlement_satisfied == false) {
 			printf("unable to load trust cache (type: %u): unsatisfied entitlement\n", type);

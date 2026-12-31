@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifndef __AMFI_H
 #define __AMFI_H
@@ -182,6 +183,15 @@ typedef TCReturn_t (*query_t)(
 	TrustCacheQueryToken_t *queryToken
 	);
 
+/* macOS 27 */
+typedef TCReturn_t (*queryWithLength_t)(
+	const TrustCacheRuntime_t *runtime,
+	TCQueryType_t queryType,
+	const uint8_t *CDHash,
+	size_t length,
+	TrustCacheQueryToken_t *queryToken
+	);
+
 typedef TCReturn_t (*getModule_t)(
 	const TrustCache_t *trustCache,
 	const uint8_t **moduleAddrRet,
@@ -247,6 +257,9 @@ typedef struct _TrustCacheInterface {
 	extractModule_t extractModule;
 	getModule_t getModule;
 	getUUID_t getUUID;
+
+	/* Available since interface version 5, macOS 27 */
+	queryWithLength_t queryWithLength;
 } TrustCacheInterface_t;
 
 #define APPLE_FEATURE_MTE 1

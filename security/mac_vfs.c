@@ -64,6 +64,7 @@
  */
 
 #include <kern/kalloc.h>
+#include <kern/macos27.h>
 #include <libkern/OSAtomic.h>
 
 #include <sys/param.h>
@@ -1603,7 +1604,7 @@ mac_vnode_check_lookup_preflight(vfs_context_t ctx, struct vnode *dvp,
 		return 0;
 	}
 	VFS_KERNEL_DEBUG_START1(50, dvp);
-	MAC_CHECK(vnode_check_lookup_preflight, cred, dvp, mac_vnode_label(dvp), path, pathlen);
+	MAC_CHECK(vnode_check_lookup_preflight, cred, dvp, mac_vnode_label(dvp), path, pathlen, 0);
 	VFS_KERNEL_DEBUG_END1(50, dvp);
 	return error;
 }
@@ -1724,7 +1725,8 @@ mac_vnode_check_readdir(vfs_context_t ctx, struct vnode *dvp)
 }
 
 int
-mac_vnode_check_readlink(vfs_context_t ctx, struct vnode *vp)
+mac_vnode_check_readlink(vfs_context_t ctx, struct vnode *dvp, struct vnode *vp,
+    struct componentname *cnp, uint32_t flags)
 {
 	kauth_cred_t cred;
 	int error;
@@ -1740,7 +1742,15 @@ mac_vnode_check_readlink(vfs_context_t ctx, struct vnode *vp)
 		return 0;
 	}
 	VFS_KERNEL_DEBUG_START1(55, vp);
-	MAC_CHECK(vnode_check_readlink, cred, vp, mac_vnode_label(vp));
+	/* Sandbox of macOS 27 has only the second one, others only the first: a no of either counts. */
+	error = 0;
+	if (macos27) {
+		MAC_CHECK(vnode_check_readlink2, cred, dvp, dvp != NULL ? mac_vnode_label(dvp) : NULL,
+		    vp, mac_vnode_label(vp), cnp, flags);
+	}
+	if (error == 0) {
+		MAC_CHECK(vnode_check_readlink, cred, vp, mac_vnode_label(vp));
+	}
 	VFS_KERNEL_DEBUG_END1(55, vp);
 	return error;
 }
@@ -2904,7 +2914,7 @@ mac_vnode_notify_unlink(vfs_context_t ctx, struct vnode *dvp, struct vnode *vp,
 }
 
 void
-mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
+mac_vnode_notify_begin_rename_swap(vfs_context_t ctx,
     struct vnode *fvp, struct vnode *tvp)
 {
 	kauth_cred_t cred;
@@ -2921,7 +2931,7 @@ mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
 	}
 
 	VFS_KERNEL_DEBUG_START1(109, fvp);
-	MAC_PERFORM(vnode_notify_will_rename_swap, cred,
+	MAC_PERFORM(vnode_notify_begin_rename_swap, cred,
 	    fvp, mac_vnode_label(fvp), tvp, mac_vnode_label(tvp));
 	VFS_KERNEL_DEBUG_END1(109, fvp);
 }

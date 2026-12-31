@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #ifndef _KERN_CODESIGN_H_
 #define _KERN_CODESIGN_H_
@@ -311,6 +312,10 @@ __enum_decl(cs_launch_type_t, uint8_t, {
 
 struct launch_constraint_data {
 	cs_launch_type_t launch_type;
+	/* macOS 27.3 asks for these, by the functions in sys/codesign.h */
+	bool is_exec;                           /* the process replaces its own program */
+	bool caller_is_platform_binary;         /* who starts it is a platform binary */
+	bool caller_is_xpc_launcher;            /* who starts it is signed as launchd or xpcproxy */
 };
 typedef struct launch_constraint_data* launch_constraint_data_t;
 

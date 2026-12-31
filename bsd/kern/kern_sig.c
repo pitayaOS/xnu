@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1982, 1986, 1989, 1991, 1993
@@ -95,6 +96,7 @@
 #include <sys/sysproto.h>
 
 #include <security/audit/audit.h>
+#include <kern/macos27.h>
 
 #include <kern/cpu_number.h>
 
@@ -1869,7 +1871,7 @@ set_thread_extra_flags(task_t task, struct uthread *uth, os_reason_t reason)
 		fault_address = VM_USER_STRIP_PTR(fault_address);
 
 		if (fault_address >= SHARED_REGION_BASE &&
-		    fault_address <= SHARED_REGION_BASE + SHARED_REGION_SIZE) {
+		    fault_address <= SHARED_REGION_BASE + shared_region_size()) {
 			/*
 			 * Always report whether the fault happened within the shared cache
 			 * region, but only stale the slide if the resliding is extended

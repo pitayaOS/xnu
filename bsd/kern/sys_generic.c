@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
@@ -165,6 +166,8 @@
 extern kern_return_t IOBSDGetPlatformUUID(__darwin_uuid_t uuid, mach_timespec_t timeoutp);
 
 int do_uiowrite(struct proc *p, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval);
+__private_extern__ int  fp_readv(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval);
+__private_extern__ int  fp_writev(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval);
 __private_extern__ int  dofileread(vfs_context_t ctx, struct fileproc *fp,
     user_addr_t bufp, user_size_t nbyte,
     off_t offset, int flags, user_ssize_t *retval);
@@ -263,7 +266,7 @@ out:
 	return error;
 }
 
-static int
+__private_extern__ int
 fp_readv(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags,
     user_ssize_t *retval)
 {
@@ -579,7 +582,7 @@ out:
 	return error;
 }
 
-static int
+__private_extern__ int
 fp_writev(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags,
     user_ssize_t *retval)
 {

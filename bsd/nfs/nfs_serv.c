@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1989, 1993
@@ -845,7 +846,7 @@ nfsrv_readlink(
 	}
 	nfsmerr_if(error);
 	if (!error) {
-		error = mac_vnode_check_readlink(ctx, vp);
+		error = mac_vnode_check_readlink(ctx, NULL, vp, NULL, 0);
 	}
 #endif
 	if (!error) {

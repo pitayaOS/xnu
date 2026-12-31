@@ -25,8 +25,10 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <kern/block_hint.h>
+#include <kern/macos27.h>
 #include <kern/kalloc.h>
 #include <kern/mach_filter.h>
 #include <kern/task.h>
@@ -319,6 +321,17 @@ ipc_service_port_derive_sblabel(
 		}
 		ip_mq_unlock_label_put(port, &sp_label);
 
+#if CONFIG_MACF && XNU_TARGET_OS_OSX
+		/* macOS 27's policies may refuse here; those of macOS 26 are only told, below. */
+		if (macos27 && !ipc_service_port_string_name_is_empty(&sp_info) && is_forward_connection_channel &&
+		    mac_proc_check_service_port_derive(&sp_info) != 0) {
+			if (sblabel) {
+				mach_msg_filter_dealloc_service_port_sblabel_callback(sblabel);
+			}
+			return KERN_DENIED;
+		}
+#endif
+
 		if (sblabel) {
 			/* This callback will release the reference on sblabel */
 			label->iol_connection = mach_msg_filter_derive_sblabel_from_service_port_callback(sblabel,
@@ -329,8 +342,8 @@ ipc_service_port_derive_sblabel(
 		}
 
 #if CONFIG_MACF && XNU_TARGET_OS_OSX
-		if (!ipc_service_port_string_name_is_empty(&sp_info) && is_forward_connection_channel) {
-			mac_proc_notify_service_port_derive(&sp_info);
+		if (!macos27 && !ipc_service_port_string_name_is_empty(&sp_info) && is_forward_connection_channel) {
+			(void)mac_proc_check_service_port_derive(&sp_info);
 		}
 #endif
 	}

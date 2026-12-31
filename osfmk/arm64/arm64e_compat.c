@@ -48,6 +48,7 @@
 #include <arm/machine_routines.h>
 #include <arm/pmap.h>
 #include <kern/cpu_data.h>
+#include <kern/macos27.h>
 #include <kern/misc_protos.h>
 #include <kern/thread.h>
 #include <libkern/OSAtomic.h>
@@ -258,7 +259,7 @@ arm64e_compat_kexts(const void *collection, uintptr_t slide)
 static bool
 in_cache(user_addr_t pc)
 {
-	return pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64;
+	return pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + shared_region_size();
 }
 
 /* 1: WindowServer is not patched, as if there were a GPU. 0: it is. Without the boot argument draws_with_gpu() decides. */
@@ -368,16 +369,20 @@ file_page_may_change(vm_object_t object, vm_page_t m)
  * a64e_cacheread=0: readers get the replaced words.
  */
 static TUNABLE(bool, a64e_cacheread, "a64e_cacheread", true);
-#define CACHE_FILES     8
-#define CACHE_PAGES     (1u << 17)                      /* of a file: 2 GB */
+/* macOS 26 has few files, of up to 2 GB; 27 has 82, those with instructions at most 130 MB long. */
+#define CACHE_FILES     (macos27 ? CACHE_FILES_27 : 8u)
+#define CACHE_PAGES     (macos27 ? CACHE_PAGES_27 : 1u << 17)
+#define CACHE_FILES_27  96u
+#define CACHE_PAGES_27  (1u << 14)
 #define CACHE_PATCHES   8
 /*
  * Those with replaced words. Entries are never removed: another file's object at the same address is
  * read in this way too, which is slower and no less right, see file_page_may_change().
  */
-static vm_object_t cache_file[CACHE_FILES];
+static vm_object_t cache_file[CACHE_FILES_27];
 static unsigned cache_files;
-static uint32_t cache_changed[CACHE_FILES][CACHE_PAGES / 32];   /* a bit for each page that may have replaced words */
+static uint32_t cache_bits[CACHE_FILES_27 * CACHE_PAGES_27 / 32]; /* a bit for each page that may have replaced words */
+#define CACHE_CHANGED(file) (cache_bits + (size_t)(file) * (CACHE_PAGES / 32))
 static unsigned cache_windows;
 static struct { vm_object_t object; uint64_t at; uint32_t old, new; } cache_patch[CACHE_PATCHES];
 static unsigned cache_patches;
@@ -430,7 +435,7 @@ cache_page_may_change(vm_object_t object, vm_page_t m, uint64_t at, uint32_t old
 			return false;
 		}
 	}
-	os_atomic_or(&cache_changed[file][page / 32], 1u << (page % 32), relaxed);      /* the reader looks with the object locked exclusively */
+	os_atomic_or(&CACHE_CHANGED(file)[page / 32], 1u << (page % 32), relaxed);      /* the reader looks with the object locked exclusively */
 	/* From patch(): nothing traps there again once the page was dropped, so it is kept. */
 	if (old != 0 && old != new && replacement(old) == 0 && (new & 0xFC000000) != 0x14000000) {
 		lck_spin_lock(&cache_lock);
@@ -639,7 +644,7 @@ arm64e_compat_cache_begin(memory_object_control_t file, uint64_t from, uint64_t 
 
 	from = vm_object_trunc_page(from);
 	lck_mtx_lock(&cache_read_lock);
-	changed = cache_changed[cache_file_number(object)];
+	changed = CACHE_CHANGED(cache_file_number(object));
 	vm_object_lock(object);
 	cache_window.object = object;
 	cache_window.from = from;
@@ -694,7 +699,7 @@ arm64e_compat_runs(vm_object_t object, vm_page_t m)
 			uint32_t *word = &((uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))))[(cache_patch[k].at & PAGE_MASK) / 4];
 
 			if (os_atomic_load(word, relaxed) == cache_patch[k].old) {
-				os_atomic_or(&cache_changed[cache_file_number(object)][page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
+				os_atomic_or(&CACHE_CHANGED(cache_file_number(object))[page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
 				put(word, cache_patch[k].old, cache_patch[k].new);
 				changed = true;
 			}
@@ -748,7 +753,7 @@ arm64e_compat_cache_end(memory_object_control_t file)
 			continue;
 		}
 		if (!busy && !m->vmp_unusual && !vm_page_is_fictitious(m) && m->vmp_cs_validated == VMP_CS_ALL_TRUE && m->vmp_cs_tainted == VMP_CS_ALL_FALSE) {
-			os_atomic_or(&cache_changed[cache_file_number(object)][page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
+			os_atomic_or(&CACHE_CHANGED(cache_file_number(object))[page / 32], 1u << (page % 32), relaxed);         /* for the next reader */
 			put(&((uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))))[(cache_patch[k].at & PAGE_MASK) / 4], cache_patch[k].old, cache_patch[k].new);
 			again = true;
 		} else {
@@ -830,7 +835,7 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 		return false;
 	}
 	/* Before any other lock: this takes the task's and the one for all regions. */
-	vm_shared_region_t region = pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64 ?
+	vm_shared_region_t region = pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + shared_region_size() ?
 	    vm_shared_region_get(current_task()) : NULL;
 	VM_MAP_LOCK_CTX_DECLARE(ctx);
 	if (vm_map_range_sh_lock(ctx, &locked, page, page + PAGE_SIZE,
@@ -974,20 +979,23 @@ shadow_now(uint64_t window)
 	return true;
 }
 
-/* SLCADisplay's begin_update: ldrb w8, [x, #0x1c8]; tbnz w8, #2; mov x19, #0; mov x21, #0; b */
+/* SLCADisplay's begin_update: ldrb w8, [x, #0x1c8] (macOS 27: #0x1d0); tbnz w8, #2; mov x19, #0; mov x21, #0; b */
 static bool
 is_set_aside(const uint32_t *w)
 {
-	return (w[0] & 0xFFFFFC1F) == 0x39472008 && (w[1] == 0x37100088 || w[1] == NOP) && w[2] == 0xD2800013 && w[3] == 0xD2800015 &&
+	return (w[0] & 0xFFFFFC1F) == (macos27 ? 0x39474008 : 0x39472008) && (w[1] == 0x37100088 || w[1] == NOP) && w[2] == 0xD2800013 && w[3] == 0xD2800015 &&
 	       w[4] >> 26 == 5;
 }
 
-/* ca_prepare_begin_window_update: mov x0, x20; bl; cbz w0, +0x18; mov x0, x; mov x1, x20; bl; mov x0, x20; bl */
+/* ca_prepare_begin_window_update: mov x0, x20; bl; cbz w0, +0x18; mov x0, x; mov x1, x20; bl; mov x0, x20; bl. macOS 27: x24 for x20 */
+#define SHADOW_WINDOW (macos27 ? 24u : 20u)
 static bool
 is_wants_shadow(const uint32_t *w)
 {
-	return w[0] == 0xAA1403E0 && w[1] >> 26 == 0x25 && (w[2] == 0x340000C0 || w[2] == SHADOW_NOW) && (w[3] & 0xFFE0FFFF) == 0xAA0003E0 &&
-	       w[4] == 0xAA1403E1 && w[5] >> 26 == 0x25 && w[6] == 0xAA1403E0 && w[7] >> 26 == 0x25;
+	const uint32_t window = SHADOW_WINDOW << 16;
+
+	return w[0] == (0xAA0003E0 | window) && w[1] >> 26 == 0x25 && (w[2] == 0x340000C0 || w[2] == SHADOW_NOW) && (w[3] & 0xFFE0FFFF) == 0xAA0003E0 &&
+	       w[4] == (0xAA0003E1 | window) && w[5] >> 26 == 0x25 && w[6] == w[0] && w[7] >> 26 == 0x25;
 }
 
 /*
@@ -1067,7 +1075,7 @@ software_compositor(user_addr_t pacda)
 	if (wsmetal == 1 || !in_cache(pacda)) {
 		return false;
 	}
-	const user_addr_t seconds = pacda + 0x9c, timeout = pacda + 0xc0;
+	const user_addr_t seconds = pacda + (macos27 ? 0xa0 : 0x9c), timeout = seconds + 0x24;
 	const uint32_t long_wait = LONG_WAIT, to_abort = 0xB5000275;    /* cbnz x21, abort */
 	uint32_t a, b;
 
@@ -1097,7 +1105,7 @@ software_compositor(user_addr_t pacda)
 	 */
 	static bool told_buffers, told_shadow;
 	const uint32_t if_copied = 0x37100088;                          /* tbnz w8, #2 */
-	user_addr_t place = pacda + 0x1C79C8, at = find_code(place, is_set_aside, 5);
+	user_addr_t place = pacda + (macos27 ? 0x1F17CC : 0x1C79C8), at = find_code(place, is_set_aside, 5);
 
 	if (at == 0) {
 		if (!told_buffers) {
@@ -1105,14 +1113,14 @@ software_compositor(user_addr_t pacda)
 			printf("arm64e: WindowServer's drawing code was not found: old pictures can stay on the screen\n");
 		}
 	} else if (copyin_atomic32(at + 4, &a) == 0 && a == if_copied && patch(at + 4, if_copied, NOP)) {
-		printf("arm64e: WindowServer draws each buffer in full (code %lld bytes from 26.5's place)\n", (int64_t)(at + 4 - place));
+		printf("arm64e: WindowServer draws each buffer in full (code %lld bytes from its usual place)\n", (int64_t)(at + 4 - place));
 	}
 	/*
 	 * A window drawn in layers gets a new shadow, made from the whole window, on every change
 	 * (wants_inefficient_ca_shadow). The branch on that in ca_prepare_begin_window_update
 	 * becomes an undefined instruction, handled with shadow_now().
 	 */
-	place = pacda - 0x11D010;
+	place = pacda - (macos27 ? 0x12733C : 0x11D010);
 	at = find_code(place, is_wants_shadow, 8);
 	if (at == 0) {
 		if (!told_shadow) {
@@ -1121,7 +1129,7 @@ software_compositor(user_addr_t pacda)
 		}
 	} else if (copyin_atomic32(at + 8, &a) == 0 && a == 0x340000C0 &&      /* cbz w0, +0x18 */
 	    patch(at + 8, 0x340000C0, SHADOW_NOW)) {
-		printf("arm64e: WindowServer makes a window's shadow anew once a second at most (code %lld bytes from 26.5's place)\n",
+		printf("arm64e: WindowServer makes a window's shadow anew once a second at most (code %lld bytes from its usual place)\n",
 		    (int64_t)(at + 8 - place));
 	}
 	return false;
@@ -2214,7 +2222,7 @@ arm64e_compat_fixup(arm_saved_state_t *state)
 	 * one.
 	 */
 	if (i == SHADOW_NOW && in_cache(pc)) {                                  /* for cbz w0, +0x18 */
-		bool make = (uint32_t)get_saved_state_reg(state, 0) != 0 && shadow_now(get_saved_state_reg(state, 20));
+		bool make = (uint32_t)get_saved_state_reg(state, 0) != 0 && shadow_now(get_saved_state_reg(state, SHADOW_WINDOW));
 		add_saved_state_pc(state, make ? 4 : 0x18);
 		return true;
 	}

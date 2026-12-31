@@ -43,6 +43,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * NOTICE: This file was modified by SPARTA, Inc. in 2005 to introduce
  * support for mandatory and extensible security protections.  This notice
@@ -387,12 +388,12 @@ expand_pipespace(struct pipe *p, int target_size)
  *  FWRITE | fd1 | -->[struct wpipe] --X              /
  */
 
-/* ARGSUSED */
-int
-pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
+static int
+pipe_internal(proc_t p, int flags, int32_t *retval)
 {
 	struct fileproc *rf, *wf;
 	struct pipe *rpipe, *wpipe;
+	const fileproc_flags_t fd_flags = ((flags & O_CLOEXEC) ? FP_CLOEXEC : 0) | ((flags & O_CLOFORK) ? FP_CLOFORK : 0);
 	int error;
 
 	error = pipepair_alloc(&rpipe, &wpipe);
@@ -409,7 +410,8 @@ pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
 	if (error) {
 		goto freepipes;
 	}
-	rf->f_flag = FREAD;
+	rf->f_flag = FREAD | (flags & FNONBLOCK);
+	rf->fp_flags |= fd_flags;
 	rf->f_ops = &pipeops;
 	fp_set_data(rf, rpipe);
 
@@ -418,7 +420,8 @@ pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
 		fp_free(p, retval[0], rf);
 		goto freepipes;
 	}
-	wf->f_flag = FWRITE;
+	wf->f_flag = FWRITE | (flags & FNONBLOCK);
+	wf->fp_flags |= fd_flags;
 	wf->f_ops = &pipeops;
 	fp_set_data(wf, wpipe);
 
@@ -450,6 +453,23 @@ freepipes:
 	pipeclose(rpipe);
 	pipeclose(wpipe);
 	return error;
+}
+
+/* ARGSUSED */
+int
+pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
+{
+	return pipe_internal(p, 0, retval);
+}
+
+/* As with pipe(), the descriptors come back in two registers, and the caller's library stores them in `fildes`. */
+int
+pipe2(proc_t p, struct pipe2_args *uap, int32_t *retval)
+{
+	if (uap->flags & ~(O_CLOEXEC | O_CLOFORK | O_NONBLOCK)) {
+		return EINVAL;
+	}
+	return pipe_internal(p, uap->flags, retval);
 }
 
 int

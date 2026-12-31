@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 
 #include <kern/kern_types.h>
@@ -46,6 +47,10 @@
 #include <kern/policy_internal.h>
 
 #include <IOKit/IOBSD.h> /* IOTaskHasEntitlement */
+
+#if CONFIG_MACF
+#include <security/mac_framework.h>
+#endif
 
 /* Coalitions syscalls */
 
@@ -416,6 +421,12 @@ coalition_info(proc_t p, struct coalition_info_args *uap, __unused int32_t *retv
 		return ESRCH;
 	}
 	/* TODO: priv check? EPERM or ESRCH? */
+#if CONFIG_MACF
+	error = mac_proc_check_coalition_info(p, flavor, cid);
+	if (error) {
+		goto bad;
+	}
+#endif
 
 	if (IS_64BIT_PROCESS(p)) {
 		user64_size_t size64;

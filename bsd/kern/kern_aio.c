@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 /*
  * This file contains support for the POSIX 1003.1B AIO/LIO facility.
@@ -43,6 +44,7 @@
 #include <sys/param.h>
 #include <sys/proc_internal.h>
 #include <sys/sysctl.h>
+#include <sys/uio_internal.h>
 #include <sys/unistd.h>
 #include <sys/user.h>
 
@@ -124,6 +126,7 @@ __options_decl(aio_entry_flags_t, uint32_t, {
 	AIO_DSYNC       = 0x00000008, /* aio_fsync with op = O_DSYNC (not supported yet) */
 	AIO_LIO         = 0x00000010, /* lio_listio generated IO */
 	AIO_LIO_WAIT    = 0x00000020, /* lio_listio is waiting on the leader */
+	AIO_VECTORED    = 0x00000040, /* aio_buf is a list of aio_nbytes ranges */
 
 	AIO_COMPLETED   = 0x00000100, /* request has completed */
 	AIO_CANCELLED   = 0x00000200, /* request has been cancelled */
@@ -341,6 +344,8 @@ static void             workq_aio_exit(proc_t p);
  */
 
 /* in ...bsd/kern/sys_generic.c */
+extern int fp_readv(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval);
+extern int fp_writev(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval);
 extern int dofileread(vfs_context_t ctx, struct fileproc *fp,
     user_addr_t bufp, user_size_t nbyte,
     off_t offset, int flags, user_ssize_t *retval);
@@ -1301,6 +1306,19 @@ aio_write(proc_t p, struct aio_write_args *uap, int *retval __unused)
 	return error;
 }
 
+/* As aio_read() and aio_write(), with a list of ranges: aio_buf is an array of aio_nbytes struct iovec. */
+int
+aio_readv(proc_t p, struct aio_readv_args *uap, __unused int *retval)
+{
+	return aio_queue_async_request(p, uap->aiocbp, AIO_READ | AIO_VECTORED);
+}
+
+int
+aio_writev(proc_t p, struct aio_writev_args *uap, __unused int *retval)
+{
+	return aio_queue_async_request(p, uap->aiocbp, AIO_WRITE | AIO_VECTORED);
+}
+
 
 static int
 aio_copy_in_list(proc_t procp, user_addr_t aiocblist, user_addr_t *aiocbpp,
@@ -2073,6 +2091,10 @@ aio_validate(proc_t p, aio_workq_entry *entryp)
 			entryp->flags |= AIO_READ;
 		} else if (entryp->aiocb.aio_lio_opcode == LIO_WRITE) {
 			entryp->flags |= AIO_WRITE;
+		} else if (entryp->aiocb.aio_lio_opcode == LIO_READV) {
+			entryp->flags |= AIO_READ | AIO_VECTORED;
+		} else if (entryp->aiocb.aio_lio_opcode == LIO_WRITEV) {
+			entryp->flags |= AIO_WRITE | AIO_VECTORED;
 		} else if (entryp->aiocb.aio_lio_opcode == LIO_NOP) {
 			return 0;
 		} else {
@@ -2089,6 +2111,9 @@ aio_validate(proc_t p, aio_workq_entry *entryp)
 		if (entryp->aiocb.aio_nbytes > INT_MAX ||
 		    entryp->aiocb.aio_buf == USER_ADDR_NULL ||
 		    entryp->aiocb.aio_offset < 0) {
+			return EINVAL;
+		}
+		if ((entryp->flags & AIO_VECTORED) && (entryp->aiocb.aio_nbytes == 0 || entryp->aiocb.aio_nbytes > UIO_MAXIOV)) {
 			return EINVAL;
 		}
 	}
@@ -2244,6 +2269,30 @@ do_aio_completion_and_unlock(proc_t p, aio_workq_entry *entryp,
 
 
 /*
+ * aio_readv() and aio_writev(): the list of ranges is read only now, so a wrong one is an error of the transfer.
+ */
+static int
+do_aio_vectored(aio_workq_entry *entryp, struct fileproc *fp, int flags)
+{
+	const int spacetype = proc_is64bit(entryp->procp) ? UIO_USERSPACE64 : UIO_USERSPACE32;
+	const int count = (int)entryp->aiocb.aio_nbytes;        /* aio_validate() has looked at it */
+	const bool is_read = (entryp->flags & AIO_READ) != 0;
+	struct user_iovec *iovp;
+	int error;
+
+	uio_t uio = uio_create(count, entryp->aiocb.aio_offset, spacetype, is_read ? UIO_READ : UIO_WRITE);
+	if (uio == NULL || (iovp = uio_iovsaddr_user(uio)) == NULL) {
+		error = ENOMEM;
+	} else if ((error = copyin_user_iovec_array(entryp->aiocb.aio_buf, spacetype, count, iovp, count)) == 0) {
+		error = (is_read ? fp_readv : fp_writev)(&entryp->context, fp, uio, flags, &entryp->returnval);
+	}
+	if (uio != NULL) {
+		uio_free(uio);
+	}
+	return error;
+}
+
+/*
  * do_aio_read
  */
 static int
@@ -2257,7 +2306,9 @@ do_aio_read(aio_workq_entry *entryp)
 		return error;
 	}
 
-	if (fp->fp_glob->fg_flag & FREAD) {
+	if ((fp->fp_glob->fg_flag & FREAD) && (entryp->flags & AIO_VECTORED)) {
+		error = do_aio_vectored(entryp, fp, FOF_OFFSET);
+	} else if (fp->fp_glob->fg_flag & FREAD) {
 		error = dofileread(&entryp->context, fp,
 		    entryp->aiocb.aio_buf,
 		    entryp->aiocb.aio_nbytes,
@@ -2294,13 +2345,17 @@ do_aio_write(aio_workq_entry *entryp)
 		}
 
 		/* NB: tell dofilewrite the offset, and to use the proc cred */
-		error = dofilewrite(&entryp->context,
-		    fp,
-		    entryp->aiocb.aio_buf,
-		    entryp->aiocb.aio_nbytes,
-		    entryp->aiocb.aio_offset,
-		    flags,
-		    &entryp->returnval);
+		if (entryp->flags & AIO_VECTORED) {
+			error = do_aio_vectored(entryp, fp, flags);
+		} else {
+			error = dofilewrite(&entryp->context,
+			    fp,
+			    entryp->aiocb.aio_buf,
+			    entryp->aiocb.aio_nbytes,
+			    entryp->aiocb.aio_offset,
+			    flags,
+			    &entryp->returnval);
+		}
 	} else {
 		error = EBADF;
 	}

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * @OSF_FREE_COPYRIGHT@
  */
@@ -934,6 +935,12 @@ thread_set_state_internal(
 		return KERN_INVALID_ARGUMENT;
 	}
 
+#if CONFIG_MACF
+	if (from_user && mac_thread_check_set_state(audit, get_threadtask(thread), flavor, state, state_count) != 0) {
+		return KERN_NO_ACCESS;
+	}
+#endif
+
 	/*
 	 * process will be crashed with kGUARD_EXC_THREAD_SET_STATE
 	 * if thread_set_state_allowed() return false.
@@ -1486,6 +1493,16 @@ thread_debug_return_to_user_ast(
 #if MACH_ASSERT
 	if ((thread->sched_flags & TH_SFLAG_RW_PROMOTED) ||
 	    thread->rwlock_count > 0) {
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		/* Who took them, as far as the thread has noted it, and in which call of the program */
+		printf("call %lld, pc %#llx\n", (long long)get_saved_state_reg(thread->machine.upcb, 16), (unsigned long long)get_saved_state_pc(thread->machine.upcb));
+		for (int i = 0; i < LCK_RW_EXPECTED_MAX_NUMBER; i++) {
+			const struct rw_lock_debug_entry held = thread->rw_lock_held.rwld_locks[i];
+			if (held.rwlde_lock != NULL) {
+				printf("rw lock %p held, mode %d, taken at %#lx\n", held.rwlde_lock, held.rwlde_mode_count, (unsigned long)(vm_kernel_stext + held.rwlde_caller_packed));
+			}
+		}
+#endif
 		panic("Returning to userspace with rw lock held, thread %p sched_flag %u rwlock_count %d", thread, thread->sched_flags, thread->rwlock_count);
 	}
 

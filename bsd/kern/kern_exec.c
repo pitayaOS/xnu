@@ -120,6 +120,7 @@
 #include <crypto/sha1.h>
 
 #include <libkern/libkern.h>
+#include <kern/macos27.h>
 #include <libkern/amfi/amfi.h>
 #include <libkern/crypto/sha2.h>
 #include <security/audit/audit.h>
@@ -4329,6 +4330,26 @@ spawn_posix_cred_adopt(proc_t p,
 }
 
 /*
+ * Notes of the calling process what the policies may ask for later, when a new program is to be judged and the caller cannot be asked any more.
+ */
+static void
+exec_note_caller(struct image_params *imgp, proc_t caller)
+{
+	const char *identity;
+
+	if (!macos27) {
+		return;
+	}
+	identity = csproc_get_identity(caller);
+	if (csproc_get_platform_binary(caller)) {
+		imgp->ip_flags2 |= IMGPF2_CALLER_PLATFORM;
+	}
+	if (identity != NULL && (strcmp(identity, "com.apple.xpc.launchd") == 0 || strcmp(identity, "com.apple.xpc.proxy") == 0)) {
+		imgp->ip_flags2 |= IMGPF2_CALLER_XPC_LAUNCHER;
+	}
+}
+
+/*
  * posix_spawn
  *
  * Parameters:	uap->pid		Pointer to pid return area
@@ -4430,6 +4451,7 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
 	imgp->ip_px_pcred_info = NULL;
 	imgp->ip_cs_error = OS_REASON_NULL;
 	imgp->ip_flags2 = 0;
+	exec_note_caller(imgp, p);
 	imgp->ip_subsystem_root_path = NULL;
 	imgp->ip_inherited_shared_region_id = NULL;
 	imgp->ip_inherited_jop_pid = 0;
@@ -6096,6 +6118,7 @@ __mac_execve(proc_t p, struct __mac_execve_args *uap, int32_t *retval __unused)
 	imgp->ip_mac_return = 0;
 	imgp->ip_cs_error = OS_REASON_NULL;
 	imgp->ip_flags2 = 0;
+	exec_note_caller(imgp, p);
 	imgp->ip_subsystem_root_path = NULL;
 	uthread_set_exec_data(current_uthread(), imgp);
 

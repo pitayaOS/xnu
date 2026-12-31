@@ -180,12 +180,12 @@ const static struct mac_policy_ops policy_ops = {
 	CHECK_SET_HOOK(file_label_associate)
 	CHECK_SET_HOOK(file_notify_close)
 	CHECK_SET_HOOK(proc_check_launch_constraints)
-	CHECK_SET_HOOK(proc_notify_service_port_derive)
+	CHECK_SET_HOOK(proc_check_service_port_derive)
 	CHECK_SET_HOOK(proc_check_set_task_exception_port)
 	CHECK_SET_HOOK(proc_check_set_thread_exception_port)
 
-	.mpo_reserved08 = (mpo_reserved_hook_t *)common_hook,
-	.mpo_reserved09 = (mpo_reserved_hook_t *)common_hook,
+	CHECK_SET_HOOK(thread_check_set_state)
+	CHECK_SET_HOOK(exc_action_check_exception_send2)
 	.mpo_reserved10 = (mpo_reserved_hook_t *)common_hook,
 	.mpo_reserved11 = (mpo_reserved_hook_t *)common_hook,
 	.mpo_reserved12 = (mpo_reserved_hook_t *)common_hook,
@@ -193,9 +193,9 @@ const static struct mac_policy_ops policy_ops = {
 	.mpo_reserved14 = (mpo_reserved_hook_t *)common_hook,
 	.mpo_reserved15 = (mpo_reserved_hook_t *)common_hook,
 	CHECK_SET_HOOK(vnode_notify_end_rename_swap)
-	.mpo_reserved17 = (mpo_reserved_hook_t *)common_hook,
+	CHECK_SET_HOOK(vnode_check_readlink2)
 	.mpo_reserved18 = (mpo_reserved_hook_t *)common_hook,
-	CHECK_SET_HOOK(vnode_notify_will_rename_swap)
+	CHECK_SET_HOOK(vnode_notify_begin_rename_swap)
 	.mpo_reserved20 = (mpo_reserved_hook_t *)common_hook,
 	.mpo_reserved21 = (mpo_reserved_hook_t *)common_hook,
 	.mpo_reserved22 = (mpo_reserved_hook_t *)common_hook,
@@ -311,7 +311,7 @@ const static struct mac_policy_ops policy_ops = {
 
 	CHECK_SET_HOOK(proc_check_debug)
 	CHECK_SET_HOOK(proc_check_fork)
-	.mpo_reserved61 = (mpo_reserved_hook_t *)common_hook,
+	CHECK_SET_HOOK(proc_check_coalition_info)
 	.mpo_reserved62 = (mpo_reserved_hook_t *)common_hook,
 	CHECK_SET_HOOK(proc_check_getaudit)
 	CHECK_SET_HOOK(proc_check_getauid)

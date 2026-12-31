@@ -40,6 +40,7 @@
 
 #include <mach/boolean.h>
 #include <kern/bits.h>
+#include <kern/macos27.h>
 #include <kern/thread.h>
 #include <kern/sched.h>
 #include <kern/zalloc.h>
@@ -11951,7 +11952,8 @@ pmap_max_64bit_offset(
 	vm_map_offset_t max_offset_ret = 0;
 
 #if defined(__arm64__)
-	const vm_map_offset_t min_max_offset = ARM64_MIN_MAX_ADDRESS; // end of shared region + 512MB for various purposes
+	const vm_map_offset_t more = shared_region_size() - SHARED_REGION_SIZE_ARM64;
+	const vm_map_offset_t min_max_offset = ARM64_MIN_MAX_ADDRESS + more; // end of shared region + 512MB for various purposes
 	if (option == ARM_PMAP_MAX_OFFSET_DEFAULT) {
 		max_offset_ret = arm64_pmap_max_offset_default;
 	} else if (option == ARM_PMAP_MAX_OFFSET_MIN) {
@@ -11963,10 +11965,10 @@ pmap_max_64bit_offset(
 			max_offset_ret = arm64_pmap_max_offset_default;
 		} else if (max_mem > 0xC0000000) {
 			// devices with > 3GB of memory
-			max_offset_ret = ARM64_MAX_OFFSET_DEVICE_LARGE;
+			max_offset_ret = ARM64_MAX_OFFSET_DEVICE_LARGE + more;
 		} else if (max_mem > 0x40000000) {
 			// devices with > 1GB and <= 3GB of memory
-			max_offset_ret = ARM64_MAX_OFFSET_DEVICE_SMALL;
+			max_offset_ret = ARM64_MAX_OFFSET_DEVICE_SMALL + more;
 		} else {
 			// devices with <= 1 GB of memory
 			max_offset_ret = min_max_offset;

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 extern "C" {
 #include <kern/debug.h>
@@ -76,6 +77,7 @@ const OSSymbol *                gIOPlatformQuiesceActionKey;
 const OSSymbol *                gIOPlatformActiveActionKey;
 const OSSymbol *                gIOPlatformHaltRestartActionKey;
 const OSSymbol *                gIOPlatformPanicActionKey;
+const OSSymbol *                gIOPlatformRootUnmountActionKey;
 
 static queue_head_t             gActionQueues[kQueueCount];
 static const OSSymbol *         gActionSymbols[kQueueCount];
@@ -236,6 +238,8 @@ IOPlatformActionsInitialize(void)
 	            = OSSymbol::withCStringNoCopy(kIOPlatformHaltRestartActionKey);
 	gIOPlatformPanicActionKey = gActionSymbols[kQueuePanic]
 	            = OSSymbol::withCStringNoCopy(kIOPlatformPanicActionKey);
+	/* In no queue: see IOPlatformExpert.h */
+	gIOPlatformRootUnmountActionKey = OSSymbol::withCStringNoCopy("IOPlatformRootUnmountAction");
 }
 
 static kern_return_t

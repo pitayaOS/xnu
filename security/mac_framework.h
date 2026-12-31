@@ -492,7 +492,9 @@ int     mac_vnode_check_open(vfs_context_t ctx, struct vnode *vp,
 int     mac_vnode_check_read(vfs_context_t ctx,
     kauth_cred_t file_cred, struct vnode *vp) __result_use_check;
 int     mac_vnode_check_readdir(vfs_context_t ctx, struct vnode *vp) __result_use_check;
-int     mac_vnode_check_readlink(vfs_context_t ctx, struct vnode *vp) __result_use_check;
+int     mac_vnode_check_readlink(vfs_context_t ctx, struct vnode *dvp, struct vnode *vp,
+    struct componentname *cnp, uint32_t flags) __result_use_check;
+int     mac_proc_check_coalition_info(proc_t p, uint32_t flavor, uint64_t cid) __result_use_check;
 int     mac_vnode_check_rename(vfs_context_t ctx, struct vnode *fdvp,
     struct vnode *fvp, struct componentname *fcnp, struct vnode *tdvp,
     struct vnode *tvp, struct componentname *tcnp) __result_use_check;
@@ -576,7 +578,7 @@ void    mac_vnode_notify_rename(vfs_context_t ctx, struct vnode *fvp,
 void    mac_vnode_notify_rename_swap(vfs_context_t ctx, struct vnode *fvp,
     struct vnode *fdvp, struct componentname *fcnp, struct vnode *tvp,
     struct vnode *tdvp, struct componentname *tcnp);
-void    mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
+void    mac_vnode_notify_begin_rename_swap(vfs_context_t ctx,
     struct vnode *fvp, struct vnode *tvp);
 void    mac_vnode_notify_end_rename_swap(vfs_context_t ctx,
     struct vnode *fvp, struct vnode *tvp);

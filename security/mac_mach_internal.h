@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 /*-
  * Copyright (c) 2005 SPARTA, Inc.
  * All rights reserved.
@@ -138,11 +139,13 @@ int mac_exc_update_action_label(struct exception_action *action, struct label *n
 int mac_exc_inherit_action_label(struct exception_action *parent, struct exception_action *child);
 int mac_exc_update_task_crash_label(struct task *task, struct label *newlabel);
 
-int mac_exc_action_check_exception_send(struct task *victim_task, struct exception_action *action);
+int mac_exc_action_check_exception_send(struct task *victim_task, struct exception_action *action,
+    int exception, int64_t *code, mach_msg_type_number_t codeCnt, audit_token_t receiver);
+int mac_thread_check_set_state(audit_token_t *actor, struct task *target, int flavor, thread_state_t state, mach_msg_type_number_t state_count);
 
 void mac_proc_notify_exec_complete(struct proc *proc);
 int mac_proc_check_remote_thread_create(struct task *task, int flavor, thread_state_t new_state, mach_msg_type_number_t new_state_count);
-void mac_proc_notify_service_port_derive(struct mach_service_port_info *sp_info);
+int mac_proc_check_service_port_derive(struct mach_service_port_info *sp_info) __result_use_check;
 
 struct label *mac_exc_create_label_for_proc(struct proc *proc);
 struct label *mac_exc_create_label_for_current_proc(void);

@@ -1,3 +1,4 @@
+# Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md.
 
 export MakeInc_cmd=${SRCROOT}/makedefs/MakeInc.cmd
 export MakeInc_def=${SRCROOT}/makedefs/MakeInc.def
@@ -146,6 +147,7 @@ XNU_ONLY_EXPORTS = \
 	iotrace.h \
 	ipc_kobject.h \
 	lock_ptr.h \
+	macos27.h \
 	mpsc_ring.h \
 	recount.h \
 	sched_hygiene.h \
