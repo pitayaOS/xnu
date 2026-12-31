@@ -998,6 +998,17 @@ is_wants_shadow(const uint32_t *w)
 	       w[4] == (0xAA0003E1 | window) && w[5] >> 26 == 0x25 && w[6] == w[0] && w[7] >> 26 == 0x25;
 }
 
+#define IF_NOT_FINALIZED 0x3620788Au    /* tbz w10, #4, to the assertion */
+#define SKIP_BACKDROP 0x3620062Au       /* tbz w10, #4, to where the cbz after it goes */
+
+/* CA::OGL::prepare_layers_roi of macOS 27.3.1: ldr x9, [x21, #8]; ldrb w10, [x9, #0x593]; tbz; ldr w10, [x9, #0x228]; cbz w10 */
+static bool
+is_backdrop_check(const uint32_t *w)
+{
+	return w[0] == 0xF94006A9 && w[1] == 0x39564D2A && (w[2] == IF_NOT_FINALIZED || w[2] == SKIP_BACKDROP) && w[3] == 0xB942292A &&
+	       w[4] == 0x340005EA;
+}
+
 /*
  * Looks for `length` instructions in the pages within 32 KB of `about`, as they move from one macOS
  * to the next. 0: they are not there, or more than once. Pages that cannot be read are left out.
@@ -1032,6 +1043,7 @@ find_code(user_addr_t about, bool (*is_it)(const uint32_t *), unsigned length)
 	return hits == 1 ? found : 0;
 }
 
+static user_addr_t library_start(const char *path);
 static bool metal_check_found;          /* set by software_compositor() */
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
@@ -1064,7 +1076,7 @@ draws_with_gpu(void)
  * WindowServer 26.5 can render on the CPU, but __WSSystemCanCompositeWithMetal aborts after 30 s
  * without a Metal device. The PACDA at +0x4c in that function traps on first use; the function is
  * then patched to answer no after 4 s. Every program's PACDA leads here: `seconds` and `timeout` say
- * whether it is this function, and the two other places are only looked for if it is, near where
+ * whether it is this function, and the other places are only looked for if it is, near where
  * 26.5 has them.
  *
  * True: another program is here before WindowServer. The PACDA stays, or WindowServer would not trap.
@@ -1103,7 +1115,7 @@ software_compositor(user_addr_t pacda)
 	 * stale. With this branch in begin_update removed, everything out of date in a buffer is
 	 * redrawn.
 	 */
-	static bool told_buffers, told_shadow;
+	static bool told_buffers, told_shadow, told_backdrop;
 	const uint32_t if_copied = 0x37100088;                          /* tbnz w8, #2 */
 	user_addr_t place = pacda + (macos27 ? 0x1F17CC : 0x1C79C8), at = find_code(place, is_set_aside, 5);
 
@@ -1131,6 +1143,28 @@ software_compositor(user_addr_t pacda)
 	    patch(at + 8, 0x340000C0, SHADOW_NOW)) {
 		printf("arm64e: WindowServer makes a window's shadow anew once a second at most (code %lld bytes from its usual place)\n",
 		    (int64_t)(at + 8 - place));
+	}
+	if (!macos27) {
+		return false;
+	}
+	/*
+	 * In macOS 27 drawing without Metal never sets _backdrop_invalidations_finalized, and
+	 * QuartzCore aborts at the first layer that shows what is behind it, such as glass. The branch
+	 * now skips the backdrop areas instead: without that flag there is no list of them.
+	 */
+	place = library_start("/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore");
+	at = 0;
+	if (place != 0) {
+		place += 0x148E10;
+		at = find_code(place, is_backdrop_check, 5);
+	}
+	if (at == 0) {
+		if (!told_backdrop) {
+			told_backdrop = true;
+			printf("arm64e: QuartzCore's check for backdrops was not found: WindowServer can abort\n");
+		}
+	} else if (copyin_atomic32(at + 8, &a) == 0 && a == IF_NOT_FINALIZED && patch(at + 8, IF_NOT_FINALIZED, SKIP_BACKDROP)) {
+		printf("arm64e: WindowServer draws layers with a backdrop (code %lld bytes from its usual place)\n", (int64_t)(at + 8 - place));
 	}
 	return false;
 }
@@ -1410,6 +1444,39 @@ cache_start(void)
 	}
 	vm_shared_region_deallocate(region);
 	return at;
+}
+
+/* Where a library begins in the shared cache. 0: it is not in it. FileVault's password page has a cache of its own, in another order. */
+static user_addr_t
+library_start(const char *path)
+{
+	const user_addr_t cache = cache_start();
+	struct { uint32_t offset, count; } images;
+	struct { uint64_t address, times[2]; uint32_t path, pad; } image[16];
+	uint64_t base;
+	uint32_t mappings;
+	char magic[4], name[128];
+	const size_t length = strlen(path) + 1;
+
+	if (cache == 0 || length > sizeof(name) || !fetch(cache, magic, 4) || memcmp(magic, "dyld", 4) != 0 ||
+	    !fetch(cache + 0x10, &mappings, 4) || mappings > 0x10000 || !fetch(cache + mappings, &base, 8) ||
+	    !fetch(cache + 0x1C0, &images, 8) || images.offset > (1u << 24) || images.count > 20000) {
+		return 0;
+	}
+	for (uint32_t i = 0; i < images.count; i += 16) {
+		const uint32_t n = MIN(images.count - i, 16);
+
+		if (!fetch(cache + images.offset + i * sizeof(image[0]), image, n * sizeof(image[0]))) {
+			return 0;
+		}
+		for (uint32_t j = 0; j < n; j++) {
+			if (image[j].path <= (1u << 24) && image[j].address >= base && image[j].address - base < shared_region_size() &&
+			    fetch(cache + image[j].path, name, length) && memcmp(name, path, length) == 0) {
+				return image[j].address - base + cache;
+			}
+		}
+	}
+	return 0;
 }
 
 static const char *const left_alone[] = { "Osprey", "AuthKit", "AppleAccount", "AOSKit" };
