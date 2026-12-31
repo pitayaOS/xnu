@@ -241,6 +241,25 @@ get_cons_ops_index(void)
 static TUNABLE(bool, console_vc_mirror, "vcmirror", false);
 extern struct vc_info vinfo;     /* video_console.c */
 extern void vc_panic_text(void);
+
+/*
+ * For the size of /dev/console (km.c): the columns and rows of the text on the display, if that gets a copy of the serial console.
+ * Without a copy or without a display false, and the size is that of a serial terminal.
+ */
+bool console_mirror_size(unsigned short *columns, unsigned short *rows);
+bool
+console_mirror_size(unsigned short *columns, unsigned short *rows)
+{
+	/* Read once: another core may be setting up the display. */
+	const unsigned int c = vinfo.v_columns, r = vinfo.v_rows;
+
+	if (!console_vc_mirror || vinfo.v_depth == 0 || c == 0 || r == 0 || c > USHRT_MAX || r > USHRT_MAX) {
+		return false;
+	}
+	*columns = (unsigned short)c;
+	*rows = (unsigned short)r;
+	return true;
+}
 #endif
 
 /**

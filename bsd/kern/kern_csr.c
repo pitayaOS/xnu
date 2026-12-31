@@ -25,10 +25,14 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
+#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/csr.h>
 #include <sys/errno.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
 #include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/types.h>
@@ -48,6 +52,28 @@
 #endif
 
 static SECURITY_READ_ONLY_LATE(csr_config_t) csr_config = 0;
+
+/*
+ * A start with a text login (getty) in place of the desktop. The loader says so, for this one start, with text-start = <1> in /chosen.
+ * The first thing that launchd asks when it starts is whether the file system is restricted, and if so it ignores that WindowServer,
+ * loginwindow and logind are switched off in its own list. In such a start this one question is answered with no, once for each time
+ * that launchd is executed: macOS begins in its BaseSystem, and behind the change of the root launchd executes itself anew. What it asks
+ * later (hundreds of times, when it looks whether a file is Apple's) and what any other process asks gets the same answers as always.
+ *
+ * launchd keeps this answer until it is executed again: in such a start it lets root switch off, stop and signal Apple's services, as
+ * with SIP off. What the kernel itself checks stays as it is. See syscall_csr_check().
+ */
+static SECURITY_READ_ONLY_LATE(bool) csr_text_start = false;
+static int csr_text_told = -1;          // the version of process 1, new with each exec, that has had its answer
+
+/* Only to be read. It is there if the kernel knows the mark, and 1 if this start has it. */
+static int
+sysctl_text_start SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	return SYSCTL_OUT(req, &(int){ csr_text_start }, sizeof(int));
+}
+SYSCTL_PROC(_kern, OID_AUTO, text_start, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_text_start, "I", "a start with a text login in place of the desktop");
 
 // WARNING: Used extremely early during boot. See csr_bootstrap().
 static bool
@@ -183,8 +209,18 @@ csr_bootstrap(void)
 	uint64_t        uint64_value;
 	bool            config_active   = false;
 	bool            bool_value;
+	DTEntry         chosen;
+	const uint32_t  *text_start;
+	unsigned int    text_size;
 
 	csr_config = 0;                // start out fully restrictive
+
+	// Not _csr_get_dt_bool(), which panics if the size is wrong: this is no reason to stop, the desktop comes then.
+	if (SecureDTLookupEntry(0, "/chosen", &chosen) == kSuccess &&
+	    SecureDTGetProperty(chosen, "text-start", (const void **)&text_start, &text_size) == kSuccess &&
+	    text_size == sizeof(*text_start)) {
+		csr_text_start = *text_start == 1;
+	}
 
 	if (SecureDTLookupEntry(0, "/chosen/asmb", &entry) == kSuccess &&
 	    _csr_get_dt_uint64(&entry, "lp-sip0", &uint64_value)) {
@@ -361,7 +397,15 @@ syscall_csr_check(struct csrctl_args *args)
 		return error;
 	}
 
-	return csr_check(mask);
+	error = csr_check(mask);
+#if CONFIG_CSR_FROM_DT
+	if (error == EPERM && csr_text_start && mask == CSR_ALLOW_UNRESTRICTED_FS && proc_getpid(current_proc()) == 1 &&
+	    os_atomic_xchg(&csr_text_told, proc_pidversion(current_proc()), relaxed) != proc_pidversion(current_proc())) {
+		printf("csr: a text start: launchd treats root as with SIP off\n");
+		error = 0;
+	}
+#endif
+	return error;
 }
 
 int

@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2000-2007 Apple Inc. All rights reserved.
  */
-/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026; see CREDITS.md. */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 /*
  * Copyright (c) 1992 NeXT Computer, Inc.  All rights reserved.
  *
@@ -29,6 +29,9 @@ extern int      hz;
 
 extern void     console_write_char(char);
 extern void     console_write(char *, int);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+extern bool     console_mirror_size(unsigned short *columns, unsigned short *rows);     /* osfmk/console/serial_console.c */
+#endif
 
 
 void    kminit(void);
@@ -117,6 +120,11 @@ kmopen(dev_t dev, __unused int flag, __unused int devtype, proc_t pp)
 
 		tty_lock(tp);
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if ((serialmode & SERIALMODE_OUTPUT) && console_mirror_size(&wp->ws_col, &wp->ws_row)) {
+			/* The text is on the display, too, and that is larger than a serial terminal (vcmirror=1) */
+		} else
+#endif
 		if (serialmode & SERIALMODE_OUTPUT) {
 			wp->ws_col = 80;
 			wp->ws_row = 24;
