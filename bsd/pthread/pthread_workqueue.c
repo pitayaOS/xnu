@@ -2116,7 +2116,15 @@ workq_open(struct proc *p, __unused struct workq_open_args *uap,
 			    qos_max_parallelism(qos, QOS_PARALLELISM_COUNT_LOGICAL);
 		}
 
+#if defined(ARM64_BOARD_CONFIG_BCM)
+		/*
+		 * Four cores would allow four threads, and work of the same priority waits
+		 * while all of them block. Spotlight on macOS 27 can hang that way.
+		 */
+		wq_max_cooperative_threads = MAX(num_cpus, 8);
+#else
 		wq_max_cooperative_threads = num_cpus;
+#endif
 
 		wq_init_constrained_limit = 0;
 	}
