@@ -65,6 +65,8 @@ static _Atomic(ipi_handler_t) gic_ipi_handler;
 static _Atomic(bcm2712_irq_dispatch_t) gic_dispatch;
 static void *gic_dispatch_target;
 static uint32_t gic_intids;
+static uint64_t gic_exception_level;
+SECURITY_READ_ONLY_LATE(uint32_t) bcm2712_gic_timer = BCM2712_GIC_TIMER_EL1;
 static _Atomic uint32_t gic_validated;
 static _Atomic uint32_t gic_targets[BCM2712_GIC_MAX_CPUS];
 
@@ -215,7 +217,7 @@ bcm2712_gic_validate_cpu(void)
 	if (cpu >= BCM2712_GIC_MAX_CPUS || target == 0 || (target & (target - 1)) ||
 	    target != stored_target || (enabled & required) != required ||
 	    ipi_priority != 0x40 || timer_priority != 0x60 ||
-	    (config & (2U << 22)) != 0 || (pmr & 0xf0) != 0xf0 ||
+	    (config & (2U << (2 * (BCM2712_GIC_TIMER % 16)))) != 0 || (pmr & 0xf0) != 0xf0 ||
 	    (ctlr & 1U) != 1U || bpr > 3) {
 		printf("BCM2712: GIC validation CPU %u target=0x%x stored=0x%x "
 		    "enabled=0x%x pri=0x%x/0x%x cfg=0x%x pmr=0x%x ctlr=0x%x bpr=0x%x\n",
@@ -237,6 +239,9 @@ bcm2712_gic_init_cpu(void)
 	uint32_t cpu = bcm2712_gic_current_cpu();
 	if (cpu >= BCM2712_GIC_MAX_CPUS) {
 		panic("BCM2712: GIC CPU %u out of range", cpu);
+	}
+	if (__builtin_arm_rsr64("CurrentEL") != gic_exception_level) {
+		panic("BCM2712: the boot loader started CPU %u at another exception level than the first", cpu);
 	}
 	/*
 	 * The boot CPU comes here twice, the second time with live PPIs and maybe a pending timer.
@@ -293,6 +298,11 @@ bcm2712_gic_init(vm_offset_t distributor_base, vm_offset_t cpu_interface_base)
 {
 	gic_distributor_base = distributor_base;
 	gic_cpu_interface_base = cpu_interface_base;
+	gic_exception_level = __builtin_arm_rsr64("CurrentEL");
+	if (gic_exception_level == PSR64_MODE_EL2) {
+		bcm2712_gic_timer = BCM2712_GIC_TIMER_EL2;
+	}
+	printf("BCM2712: kernel at EL%llu, timer interrupt %u\n", gic_exception_level >> 2, BCM2712_GIC_TIMER);
 	uint32_t typer = gic_read32(gic_distributor_base, GICD_TYPER);
 	gic_intids = ((typer & 31U) + 1U) * 32U;
 	if (gic_intids > BCM2712_GIC_MAX_INTIDS) {

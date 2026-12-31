@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed by Alex Garcia, December 2026 (the kernel can run at EL2); see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026, with changes by blacktop; see CREDITS.md. */
 /*
  * @OSF_COPYRIGHT@
@@ -546,14 +547,21 @@
 #define PSR64_MODE_EL1          (0x1 << PSR64_MODE_EL_SHIFT)
 #define PSR64_MODE_EL0          0
 
+#if KERNEL_EL2_SUPPORT
+#if __ARM_KERNEL_PROTECT__
+#error locore.s tells a return to the kernel by a bit that is clear in the mode of EL2
+#endif
+#define PSR64_MODE_EL_KERNEL    ((uint32_t)__builtin_arm_rsr64("CurrentEL")) /* has the bits of PSR64_MODE_EL_MASK */
+#else
 #define PSR64_MODE_EL_KERNEL    (PSR64_MODE_EL1)
+#endif
 
 #define PSR64_MODE_SPX          0x1
 #define PSR64_MODE_SP0          0
 
 #define PSR64_USER32_DEFAULT    (PSR64_MODE_RW_32 | PSR64_MODE_EL0 | PSR64_MODE_SP0 | PSR64_SSBS_U32_DEFAULT)
 #define PSR64_USER64_DEFAULT    (PSR64_MODE_RW_64 | PSR64_MODE_EL0 | PSR64_MODE_SP0 | PSR64_SSBS_U64_DEFAULT)
-#define PSR64_KERNEL_STANDARD   (DAIF_STANDARD_DISABLE | PSR64_MODE_RW_64 | PSR64_MODE_EL1 | PSR64_MODE_SP0 | PSR64_SSBS_KRN_DEFAULT)
+#define PSR64_KERNEL_STANDARD   (DAIF_STANDARD_DISABLE | PSR64_MODE_RW_64 | PSR64_MODE_EL_KERNEL | PSR64_MODE_SP0 | PSR64_SSBS_KRN_DEFAULT)
 #if __ARM_PAN_AVAILABLE__
 #define PSR64_KERNEL_DEFAULT    (PSR64_KERNEL_STANDARD | PSR64_PAN)
 #else
@@ -567,6 +575,16 @@
 #define PSR64_IS_USER64(x)      (PSR64_IS_USER(x) && !(x & PSR64_MODE_RW_32))
 
 
+
+#if KERNEL_EL2_SUPPORT
+/*
+ * With HCR_EL2.E2H set, the processor at EL2 takes most names of EL1's registers for EL2's: SCTLR_EL1, TCR_EL1,
+ * TTBR0_EL1, TTBR1_EL1, MAIR_EL1, VBAR_EL1, ESR_EL1, FAR_EL1, ELR_EL1, SPSR_EL1, CPACR_EL1, CONTEXTIDR_EL1, CNTKCTL_EL1.
+ * MPIDR_EL1 is not one of them, and at EL2 it does not show what the boot loader has written into VMPIDR_EL2.
+ */
+#define HCR_EL2_HOST            0x488000000 /* E2H (34), RW (31), TGE (27) */
+#define SCTLR_EL1_MMU_OFF       0x30D00800  /* only the bits that are always 1 */
+#endif
 
 /*
  * System Control Register (SCTLR)

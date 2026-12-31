@@ -29,6 +29,15 @@
 #define NO_ECORE 1
 #define BCM2712 1
 
+/*
+ * KERNEL_EL2_SUPPORT (any board whose processor has VHE): the kernel runs at the exception level at which the boot loader
+ * enters it, EL2 or EL1. All cores have to be entered at the same one. See BECOME_HOST_AT_EL2 in osfmk/arm64/start.s.
+ * KERNEL_EL2_PHYSICAL_TIMER: at EL2 the kernel uses the timer CNTHP and not CNTHV, whose interrupt this chip does not
+ * deliver.
+ */
+#define KERNEL_EL2_SUPPORT 1
+#define KERNEL_EL2_PHYSICAL_TIMER 1
+
 #define __ARM_ARCH__ 8
 #define __ARM_VMSA__ 8
 #define __ARM_VFP__ 4

@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2003-2007 Apple Inc. All rights reserved.
  */
+/* Changed by Alex Garcia, December 2026 (the kernel can run at EL2); see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 #include <sys/param.h>
 #include <sys/kernel.h>
@@ -40,6 +41,16 @@ extern uint32_t idle_proximate_io_wfe_masked;
 extern uint32_t idle_proximate_io_wfe_unmasked;
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
+static int
+sysctl_exception_level SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	int level = (int)(__builtin_arm_rsr64("CurrentEL") >> 2);
+	return SYSCTL_OUT(req, &level, sizeof(level));
+}
+SYSCTL_PROC(_kern, OID_AUTO, exception_level, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_exception_level, "I", "The exception level at which the kernel runs");
+
 extern uint64_t arm64e_in_rows, arm64e_replaced, arm64e_emulated, arm64e_own, arm64e_in_file, arm64e_in_dyld, arm64e_stale, arm64e_again, arm64e_traps;
 extern uint64_t arm64e_kext_eor3;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kext_eor3, CTLFLAG_RD | CTLFLAG_LOCKED,

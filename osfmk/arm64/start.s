@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed by Alex Garcia, December 2026 (the kernel can run at EL2); see CREDITS.md. */
 /* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
 #include "assym.s"
 #include <arm64/asm.h>
@@ -95,6 +96,34 @@
 #endif /* defined(KERNEL_INTEGRITY_KTRR) */
 .endmacro
 
+#if KERNEL_EL2_SUPPORT
+/*
+ * Entered at EL2, a core makes it the kernel's level: from here on the names of EL1's registers mean EL2's (see
+ * proc_reg.h), and exceptions of user space come to EL2. The kernel then goes on as at EL1. Entered at EL1, nothing
+ * happens. Every core does this before it touches any other register.
+ */
+.macro BECOME_HOST_AT_EL2 tmp
+	mrs		\tmp, CurrentEL
+	cmp		\tmp, #PSR64_MODE_EL2
+	b.ne	Lentered_at_el1_\@
+	MOV64	\tmp, HCR_EL2_HOST
+	msr		HCR_EL2, \tmp
+	isb		sy
+	msr		VTTBR_EL2, xzr
+	msr		HSTR_EL2, xzr
+	msr		CNTVOFF_EL2, xzr
+	msr		CNTHCTL_EL2, xzr							// CNTKCTL_EL1 from now on
+	msr		CNTHP_CTL_EL2, xzr
+	msr		S3_4_C14_C3_1, xzr							// CNTHV_CTL_EL2
+	msr		S3_5_C14_C2_1, xzr							// CNTP_CTL_EL02, the timers of EL1 itself
+	msr		S3_5_C14_C3_1, xzr							// CNTV_CTL_EL02
+	MOV64	\tmp, SCTLR_EL1_MMU_OFF						// As a boot loader leaves it for a kernel at EL1
+	msr		SCTLR_EL1, \tmp
+	isb		sy
+Lentered_at_el1_\@:
+.endmacro
+#endif /* KERNEL_EL2_SUPPORT */
+
 /*
  * Checks the reset handler for global and CPU-specific reset-assist functions,
  * then jumps to the reset handler with boot args and cpu data. This is copied
@@ -118,6 +147,14 @@ LEXT(LowResetVectorBase)
 	 * of the exception vector area.
 	 */
 	b		EXT(reset_vector)
+#if KERNEL_EL2_SUPPORT
+	/*
+	 * A boot loader that finds this mark at the entry point & ~0xfff, + 8, can enter the kernel at EL2, on every core,
+	 * with HCR_EL2 = RW and VMPIDR_EL2 filled in.
+	 */
+	.align	3
+	.ascii	"XNUatEL2"
+#endif
 
 	/* EL1 SP1: These vectors trap errors during early startup on non-boot CPUs. */
 	.align	9
@@ -133,6 +170,9 @@ LEXT(LowResetVectorBase)
 	.globl EXT(reset_vector)
 LEXT(reset_vector)
 
+#if KERNEL_EL2_SUPPORT
+	BECOME_HOST_AT_EL2 x9
+#endif
 	// Preserve x0 for start_first_cpu, if called
 	// Unlock the core for debugging
 	msr		OSLAR_EL1, xzr
@@ -151,6 +191,13 @@ LEXT(reset_vector)
 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
 	add		x19, x19, EXT(ResetHandlerData)@pageoff
 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
+#if KERNEL_EL2_SUPPORT
+	mrs		x9, CurrentEL
+	cmp		x9, #PSR64_MODE_EL2
+	b.ne	1f
+	mrs		x15, VMPIDR_EL2						// At EL2 the boot loader's number is here
+1:
+#endif
 #if defined(BCM2712)
 	and		x0, x15, #0xFF00					// BCM2712 core number is in Affinity1
 #elif HAS_CLUSTER
@@ -477,6 +524,9 @@ start_cpu:
 	.globl EXT(start_first_cpu)
 LEXT(start_first_cpu)
 
+#if KERNEL_EL2_SUPPORT
+	BECOME_HOST_AT_EL2 x9
+#endif
 	// Unlock the core for debugging
 	msr		OSLAR_EL1, xzr
 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
@@ -778,6 +828,9 @@ common_start:
 	// Enable NEON
 	mov		x0, #(CPACR_FPEN_ENABLE)
 	msr		CPACR_EL1, x0
+#if KERNEL_EL2_SUPPORT
+	isb		sy									// At EL2 it was off until now
+#endif
 #endif
 
 	// Clear thread pointer

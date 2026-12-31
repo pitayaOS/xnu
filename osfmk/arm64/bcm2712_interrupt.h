@@ -33,7 +33,10 @@
 #define BCM2712_GIC_MAX_CPUS 8U
 #define BCM2712_GIC_MAX_INTIDS 1020U
 #define BCM2712_GIC_IPI 0U
-#define BCM2712_GIC_TIMER 27U
+/* The kernel's timer: EL1's virtual one, or at EL2 its physical one. No interrupt comes from EL2's virtual timer (28). */
+#define BCM2712_GIC_TIMER_EL1 27U
+#define BCM2712_GIC_TIMER_EL2 26U
+#define BCM2712_GIC_TIMER bcm2712_gic_timer
 
 /*
  * Native-endian Apple DT cells, not a Linux GIC interrupt specifier. Operations on a PPI must
@@ -49,6 +52,8 @@ struct bcm2712_irq_spec {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+extern uint32_t bcm2712_gic_timer;
 
 void bcm2712_gic_init(vm_offset_t, vm_offset_t);
 void bcm2712_gic_init_cpu(void);

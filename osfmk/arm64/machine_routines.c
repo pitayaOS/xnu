@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed by Alex Garcia, December 2026 (the kernel can run at EL2); see CREDITS.md. */
 
 #include <arm64/machine_machdep.h>
 #include <arm64/proc_reg.h>
@@ -103,6 +104,14 @@ SECURITY_READ_ONLY_LATE(uint64_t) cluster_pio_ro_ctl_mask_glb = 0;
 #if CONFIG_CPU_COUNTERS
 #include <kern/kpc.h>
 #endif /* CONFIG_CPU_COUNTERS */
+
+#if KERNEL_EL2_SUPPORT
+static inline bool
+ml_kernel_at_el2(void)
+{
+	return __builtin_arm_rsr64("CurrentEL") == PSR64_MODE_EL2;
+}
+#endif
 
 #define MPIDR_CPU_ID(mpidr_el1_val)             (((mpidr_el1_val) & MPIDR_AFF0_MASK) >> MPIDR_AFF0_SHIFT)
 #define MPIDR_CLUSTER_ID(mpidr_el1_val)         (((mpidr_el1_val) & MPIDR_AFF1_MASK) >> MPIDR_AFF1_SHIFT)
@@ -1438,6 +1447,18 @@ ml_get_cluster_number(uint32_t phys_id)
 	return cpu->cluster_id;
 }
 
+/* The number of this core, as the boot loader gives it: at EL2, MPIDR_EL1 does not show VMPIDR_EL2. */
+static inline uint64_t
+ml_kernel_mpidr(void)
+{
+#if KERNEL_EL2_SUPPORT
+	if (ml_kernel_at_el2()) {
+		return __builtin_arm_rsr64("VMPIDR_EL2");
+	}
+#endif
+	return __builtin_arm_rsr64("MPIDR_EL1");
+}
+
 unsigned int
 ml_get_cpu_number_local(void)
 {
@@ -1445,7 +1466,7 @@ ml_get_cpu_number_local(void)
 	unsigned cpu_id;
 
 	/* We identify the CPU based on the constant bits of MPIDR_EL1. */
-	MRS(mpidr_el1_value, "MPIDR_EL1");
+	mpidr_el1_value = ml_kernel_mpidr();
 	cpu_id = ml_get_cpu_number((uint32_t)mpidr_el1_value);
 
 	assert(cpu_id <= (unsigned int)ml_get_max_cpu_number());
@@ -1460,7 +1481,7 @@ ml_get_cluster_number_local()
 	unsigned cluster_id;
 
 	/* We identify the cluster based on the constant bits of MPIDR_EL1. */
-	MRS(mpidr_el1_value, "MPIDR_EL1");
+	mpidr_el1_value = ml_kernel_mpidr();
 	cluster_id = ml_get_cluster_number((uint32_t)mpidr_el1_value);
 
 	assert(cluster_id <= (unsigned int)ml_get_max_cluster_number());
@@ -2466,6 +2487,32 @@ ml_interrupt_prewarm(__unused uint64_t deadline)
 #endif
 
 /*
+ * The kernel's timer. At EL2 with VHE the names above mean EL2's virtual timer. KERNEL_EL2_PHYSICAL_TIMER: the board does
+ * not deliver that one's interrupt, and the kernel uses EL2's physical timer. CNTVCT_EL0 has no offset there, so it
+ * counts the same.
+ */
+#if KERNEL_EL2_SUPPORT && KERNEL_EL2_PHYSICAL_TIMER
+#define KERNEL_TIMER_READ(name) (ml_kernel_at_el2() ? \
+	__builtin_arm_rsr64("CNTHP_" name "_EL2") : __builtin_arm_rsr64("CNTV_" name "_EL0"))
+#define KERNEL_TIMER_WRITE(name, value) do { \
+	if (ml_kernel_at_el2()) { \
+	        __builtin_arm_wsr64("CNTHP_" name "_EL2", (value)); \
+	} else { \
+	        __builtin_arm_wsr64("CNTV_" name "_EL0", (value)); \
+	} \
+} while (0)
+#define KERNEL_TIMER_TVAL_READ()        KERNEL_TIMER_READ("TVAL")
+#define KERNEL_TIMER_TVAL_WRITE(value)  KERNEL_TIMER_WRITE("TVAL", value)
+#define KERNEL_TIMER_CTL_READ()         KERNEL_TIMER_READ("CTL")
+#define KERNEL_TIMER_CTL_WRITE(value)   KERNEL_TIMER_WRITE("CTL", value)
+#else
+#define KERNEL_TIMER_TVAL_READ()        __builtin_arm_rsr64(KERNEL_CNTV_TVAL_EL0)
+#define KERNEL_TIMER_TVAL_WRITE(value)  __builtin_arm_wsr64(KERNEL_CNTV_TVAL_EL0, (value))
+#define KERNEL_TIMER_CTL_READ()         __builtin_arm_rsr64(KERNEL_CNTV_CTL_EL0)
+#define KERNEL_TIMER_CTL_WRITE(value)   __builtin_arm_wsr64(KERNEL_CNTV_CTL_EL0, (value))
+#endif
+
+/*
  * Assumes fiq, irq disabled.
  */
 void
@@ -2479,7 +2526,7 @@ ml_set_decrementer(uint32_t dec_value)
 	if (cdp->cpu_set_decrementer_func) {
 		cdp->cpu_set_decrementer_func(dec_value);
 	} else {
-		__builtin_arm_wsr64(KERNEL_CNTV_TVAL_EL0, (uint64_t)dec_value);
+		KERNEL_TIMER_TVAL_WRITE((uint64_t)dec_value);
 	}
 }
 
@@ -2614,7 +2661,7 @@ ml_get_decrementer(void)
 	} else {
 		uint64_t wide_val;
 
-		wide_val = __builtin_arm_rsr64(KERNEL_CNTV_TVAL_EL0);
+		wide_val = KERNEL_TIMER_TVAL_READ();
 		dec = (uint32_t)wide_val;
 		assert(wide_val == (uint64_t)dec);
 	}
@@ -2625,7 +2672,7 @@ ml_get_decrementer(void)
 boolean_t
 ml_get_timer_pending(void)
 {
-	uint64_t cntv_ctl = __builtin_arm_rsr64(KERNEL_CNTV_CTL_EL0);
+	uint64_t cntv_ctl = KERNEL_TIMER_CTL_READ();
 	return ((cntv_ctl & CNTV_CTL_EL0_ISTATUS) != 0) ? TRUE : FALSE;
 }
 
@@ -2707,7 +2754,14 @@ _enable_virtual_timer(void)
 {
 	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
 
-	__builtin_arm_wsr64(KERNEL_CNTV_CTL_EL0, cntvctl);
+	KERNEL_TIMER_CTL_WRITE(cntvctl);
+#if KERNEL_EL2_SUPPORT && KERNEL_EL2_PHYSICAL_TIMER
+	if (ml_kernel_at_el2()) {
+		/* CNTP_CTL_EL0 means the timer that has just been turned on. This is EL2's virtual one. */
+		__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
+		return;
+	}
+#endif
 	/* disable the physical timer as a precaution, as its registers reset to architecturally unknown values */
 	__builtin_arm_wsr64("CNTP_CTL_EL0", CNTP_CTL_EL0_IMASKED);
 #if HAS_APPLE_GENERIC_TIMER
