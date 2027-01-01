@@ -927,6 +927,13 @@ map_file_retry:
 			user_addr = vm_map_page_size(user_map);
 			goto map_file_retry;
 		}
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		extern bool gpu_page_in_use;                    /* gpu_page.c */
+		extern void gpu_plugin_mapped(vnode_t file);
+		if (__improbable(gpu_page_in_use) && result == KERN_SUCCESS && (prot & VM_PROT_EXECUTE)) {
+			gpu_plugin_mapped(vp);
+		}
+#endif
 	}
 
 	if (!mapanon) {

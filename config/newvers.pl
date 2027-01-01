@@ -1,4 +1,5 @@
 #!/usr/bin/perl
+# Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md.
 #
 # This tool is used to stamp kernel version information into files at kernel
 # build time.  Each argument provided on the command line is the path to a file
@@ -59,8 +60,7 @@ my $BUILD_DATE = `date`;
 $BUILD_DATE =~ s/[\n\t]//g;
 my $BUILD_CONFIG = "unknown";
 $BUILD_CONFIG = $ENV{'CURRENT_KERNEL_CONFIG_LC'} if defined($ENV{'CURRENT_KERNEL_CONFIG_LC'});
-my $BUILDER=`whoami`;
-$BUILDER =~ s/[\n\t]//g;
+my $BUILDER="root";     # not whoami: the version is in every panic report
 my $RC_STRING = $ENV{'RC_ProjectNameAndSourceVersion'} . "~" . $ENV{'RC_ProjectBuildVersion'} if defined($ENV{'RC_XBS'});
 
 # Handle four scenarios:

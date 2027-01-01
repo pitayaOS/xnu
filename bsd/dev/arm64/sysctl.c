@@ -54,7 +54,7 @@ SYSCTL_PROC(_kern, OID_AUTO, exception_level, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG
 extern uint64_t arm64e_in_rows, arm64e_replaced, arm64e_emulated, arm64e_own, arm64e_in_file, arm64e_in_dyld, arm64e_stale, arm64e_again, arm64e_traps;
 extern uint64_t arm64e_kext_eor3;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_kext_eor3, CTLFLAG_RD | CTLFLAG_LOCKED,
-    &arm64e_kext_eor3, "EOR3 of kexts carried out by the kernel: a64e_kext_eor3=1");
+    &arm64e_kext_eor3, "EOR3 of kexts carried out by the kernel");
 extern uint64_t arm64e_written;
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_written, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_written, "times it was asked to drop pages of a file with replaced instructions, before somebody wrote or read it");
@@ -563,4 +563,26 @@ SYSCTL_ULONG(_debug, OID_AUTO, trap_telemetry_capacity_dropped_events,
     "Number of trap telemetry events which were dropped due to a full RSB");
 #endif /* CONFIG_TELEMETRY && (DEBUG || DEVELOPMENT) */
 
+#if HYPERVISOR
+/* Values as tests/sysctl_hv.c expects them; hv_trap.c. */
+static SYSCTL_NODE(_kern, OID_AUTO, hv, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, "Hypervisor");
+SYSCTL_INT(_kern_hv, OID_AUTO, supported, CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, &hv_support_available, 0, "");
+SYSCTL_UINT(_kern_hv, OID_AUTO, max_address_spaces, CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, &hv_max_address_spaces, 0, "");
+SYSCTL_QUAD(_kern_hv, OID_AUTO, ipa_size_16k, CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, &hv_ipa_size_16k, "");
+SYSCTL_QUAD(_kern_hv, OID_AUTO, ipa_size_4k, CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, &hv_ipa_size_4k, "");
 
+static int
+sysctl_hv_count SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1)
+	uint64_t count = arg2 == 2 ? hv_check_is_on : arg2 ? hv_space_entries() : hv_space_held_pages();
+	return SYSCTL_OUT(req, &count, sizeof(count));
+}
+SYSCTL_PROC(_kern_hv, OID_AUTO, held_pages, CTLTYPE_QUAD | CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_hv_count, "Q", "pages that guests keep in memory");
+SYSCTL_PROC(_kern_hv, OID_AUTO, entries, CTLTYPE_QUAD | CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 1, sysctl_hv_count, "Q", "valid entries in the tables of all guests");
+SYSCTL_PROC(_kern_hv, OID_AUTO, check, CTLTYPE_QUAD | CTLFLAG_KERN | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 2, sysctl_hv_count, "Q", "1 from the first guest on: panic when a page becomes free that a guest still has");
+#if DEVELOPMENT || DEBUG
+SYSCTL_INT(_kern_hv, OID_AUTO, clean, CTLFLAG_KERN | CTLFLAG_RW | CTLFLAG_LOCKED, &hv_clean, 0, "write a page out of the caches when a guest gets it");
+SYSCTL_INT(_kern_hv, OID_AUTO, trail, CTLFLAG_KERN | CTLFLAG_RW | CTLFLAG_LOCKED, &hv_trail, 0, "tell on the serial line about so many entries into guests");
+#endif
+#endif /* HYPERVISOR */

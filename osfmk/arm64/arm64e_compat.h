@@ -33,7 +33,7 @@ extern bool arm64e_compat_fixup(arm_saved_state_t *state);
 extern void arm64e_out_of_stub(arm_saved_state_t *state);
 extern bool arm64e_step_in_stub(arm_saved_state_t *state);
 
-/* a64e_kext_eor3=1: EOR3 in a kext. */
+/* EOR3 in a kext. */
 extern bool arm64e_kext_fixup(arm_context_t *context);
 
 /* a64e_dyld=1: dyld's vnode and the file range of its __text. */
@@ -45,6 +45,10 @@ extern void arm64e_compat_failed(void);
 
 /* Before a program runs, loaded from `start` to `end`: with a64e_stubs, a big one gets room for stubs near its code. */
 extern void arm64e_compat_program(vm_map_t map, uint64_t start, uint64_t end);
+
+/* Before vm_map_fork() locks the map, and after it has copied the map's entries. */
+extern void arm64e_compat_fork(vm_map_t parent);
+extern void arm64e_compat_forked(vm_map_t parent);
 
 /* Patches all kexts of a kernel collection. Call before it is mapped read-only. */
 extern void arm64e_compat_kexts(const void *collection, uintptr_t slide);

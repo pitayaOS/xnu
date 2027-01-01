@@ -171,6 +171,13 @@ osfmk/kern/ecc_logging.c	optional config_ecc_logging
 
 osfmk/kern/memory_error_logging.c	standard
 
+osfmk/arm64/cortex_a76.c	standard
 osfmk/arm64/bcm2712_entropy.c	optional bcm2712_arm
 osfmk/arm64/arm64e_compat.c	optional bcm2712_arm
 osfmk/arm64/bcm2712_debug.c	optional bcm2712_arm
+
+# The kernel's side of Hypervisor.framework
+osfmk/arm64/hv/hv_trap.c	optional hypervisor
+osfmk/arm64/hv/hv_vcpu.c	optional hypervisor
+osfmk/arm64/hv/hv_space.c	optional hypervisor
+osfmk/arm64/hv/hv_switch.s	optional hypervisor

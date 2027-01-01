@@ -28,8 +28,10 @@ The patches in `tools/bcm2712` come from their forks of HFS and libpthread:
 The work since then (December 2026): running arm64e programs and kexts on a processor without pointer
 authentication (`osfmk/arm64/arm64e_compat.c`), the changes needed to boot macOS to the desktop,
 use of the firmware's mailbox and of the board's clock, memory below the kernel, debugging aids
-(`osfmk/arm64/bcm2712_debug.c`), running the kernel at EL2 (`osfmk/arm64/start.s`), starting macOS 27
-(`osfmk/kern/macos27.h`, `bsd/kern/macos27.c`), and bug fixes. `bsd/kern/trace_codes`, a file
+(`osfmk/arm64/bcm2712_debug.c`), running the kernel at EL2 (`osfmk/arm64/start.s`), the kernel's side of
+Apple's Hypervisor.framework (`osfmk/arm64/hv/`; the names are from Apple's published unit tests, and
+`hv_kern_types.h` and `osfmk/kern/hv_support_kern.h` are Apple's own, from the macOS SDK), starting
+macOS 27 (`osfmk/kern/macos27.h`, `bsd/kern/macos27.c`), and bug fixes. `bsd/kern/trace_codes`, a file
 without comments, was changed too.
 
 ## Apple

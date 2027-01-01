@@ -160,7 +160,8 @@ build_firehose() {
 	mv "$FAKEROOT_DIR/usr/local/lib/kernel/liblibfirehose_kernel.a" "$FAKEROOT_DIR/usr/local/lib/kernel/libfirehose_kernel.a"
 }
 
-common=(-arch arm64 "-mcpu=$cpu" -Os -g -isysroot "$sdk" -mkernel -fno-builtin -fno-common -w)
+common=(-arch arm64 "-mcpu=$cpu" -Os -g -isysroot "$sdk" -mkernel -fno-builtin -fno-common -w
+	"-fmacro-prefix-map=$src/=" "-fmacro-prefix-map=$BUILD_DIR/=")
 kdk_kernel="$KDKROOT/System/Library/Frameworks/Kernel.framework"
 sdk_kernel="$sdk/System/Library/Frameworks/Kernel.framework"
 

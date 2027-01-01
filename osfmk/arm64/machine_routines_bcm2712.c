@@ -25,6 +25,9 @@
 #include <arm/cpu_data_internal.h>
 #include <arm/rtclock.h>
 #include <arm64/bcm2712_interrupt.h>
+#if HYPERVISOR
+#include <arm64/hv/hv_vcpu.h>
+#endif
 #include <machine/machine_routines.h>
 #include <os/atomic_private.h>
 #include <IOKit/IOInterrupts.h>
@@ -52,6 +55,8 @@
 #define GICC_BPR        0x008
 #define GICC_IAR        0x00c
 #define GICC_EOIR       0x010
+#define GICC_APR        0x0d0
+#define GICC_NSAPR      0x0e0
 
 void bcm2712_gic_set_ipi_handler(ipi_handler_t handler);
 
@@ -169,6 +174,10 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 			panic("BCM2712: IPI arrived before handler registration");
 		}
 		handler();
+#if HYPERVISOR
+	} else if (intid == BCM2712_GIC_GUEST_TIMER && gic_exception_level == PSR64_MODE_EL2) {
+		/* It has ended the guest's run, and hv_switch.s has switched the timer off since: nothing is left to do. */
+#endif
 	} else {
 		bcm2712_irq_dispatch_t dispatch = os_atomic_load(&gic_dispatch, acquire);
 		if (intid < 16) {
@@ -188,6 +197,21 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 	gic_sync();
 	gic_write32(gic_cpu_interface_base, GICC_EOIR, iar);
 }
+
+#if HYPERVISOR
+void
+ml_guest_timer_interrupt(bool on)
+{
+	static bool is_on[BCM2712_GIC_MAX_CPUS];
+	uint32_t cpu = bcm2712_gic_current_cpu();
+
+	if (is_on[cpu] != on) {                      /* the register is slow, and each core has its own */
+		gic_write32(gic_distributor_base, on ? GICD_ISENABLER : GICD_ICENABLER, 1U << BCM2712_GIC_GUEST_TIMER);
+		gic_sync();
+		is_on[cpu] = on;
+	}
+}
+#endif
 
 void
 bcm2712_gic_set_ipi_handler(ipi_handler_t handler)
@@ -254,6 +278,11 @@ bcm2712_gic_init_cpu(void)
 	gic_write32(gic_distributor_base, GICD_ICENABLER, 0xffff0000U);
 	gic_write32(gic_distributor_base, GICD_ICPENDR, 0xffff0000U);
 	gic_write32(gic_distributor_base, GICD_ICACTIVER, 0xffffffffU);
+	/* Priorities of interrupts that whoever ran before never ended: one of them would keep all others of this core out for ever */
+	for (unsigned int reg = 0; reg < 4; reg++) {
+		gic_write32(gic_cpu_interface_base, GICC_APR + reg * 4, 0);
+		gic_write32(gic_cpu_interface_base, GICC_NSAPR + reg * 4, 0);
+	}
 	for (unsigned int reg = 0; reg < 4; reg++) {
 		gic_write32(gic_distributor_base, GICD_CPENDSGIR + reg * 4, 0xffffffffU);
 	}

@@ -721,11 +721,13 @@ struct _vm_map {
 
 	/*
 	 * arm64e_compat.c: addresses of the stub regions ("rooms") for this process's own code, and
-	 * the words in use in each. Protected by its stubs_lock.
+	 * the words in use in each. a64e_forks: how many vm_map_fork() copy this map now. Protected by its
+	 * stubs_lock.
 	 */
 #define VM_MAP_A64E_ROOMS 4
 	uint64_t a64e_room[VM_MAP_A64E_ROOMS];
 	uint32_t a64e_used[VM_MAP_A64E_ROOMS];
+	uint32_t a64e_forks;
 };
 
 #define VME_PREV(entry)                 ((entry)->vme_prev)

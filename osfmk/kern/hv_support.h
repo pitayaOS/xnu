@@ -25,9 +25,13 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed by Alex Garcia, December 2026 (Hypervisor.framework on ARM); see CREDITS.md. */
 
 #ifndef _KERN_HV_SUPPORT_H_
 #define _KERN_HV_SUPPORT_H_
+
+#include <stdbool.h>
+#include <stdint.h>
 
 #if defined(__cplusplus)
 extern "C" {
@@ -35,11 +39,25 @@ extern "C" {
 
 #if defined(__x86_64__)
 #include <kern/hv_support_kext.h>
+#elif defined(__arm64__)
+#include <kern/hv_support_kern.h>
 #else
 #error unsupported arch
 #endif
 
 extern int hv_disable;
+#if defined(__arm64__)
+extern unsigned int hv_max_address_spaces;           /* 0 if there is no support */
+extern unsigned long long hv_ipa_size_16k;
+extern unsigned long long hv_ipa_size_4k;
+extern uint64_t hv_space_held_pages(void);
+extern uint64_t hv_space_entries(void);
+extern bool hv_check_is_on;                          /* from the first machine on */
+extern void hv_check_free_page(uint32_t page);       /* panics if a guest still has it */
+#if DEVELOPMENT || DEBUG
+extern int hv_clean, hv_trail;                       /* tests; hv_space.c, hv_vcpu.c */
+#endif
+#endif
 
 #if defined(__cplusplus)
 }

@@ -38,8 +38,9 @@
  * a privately mapped file's. Otherwise (file mapped shared, no memory for a copy, busy page) the
  * instruction is emulated.
  *
- * In user space only instructions that have trapped are replaced, never data embedded in code. The
- * code sections of kexts are scanned whole at boot by arm64e_compat_kexts().
+ * In user space only words that have trapped are replaced, and in the shared cache only in sections
+ * of instructions, see in_code(). The code sections of kexts are scanned whole at boot by
+ * arm64e_compat_kexts().
  */
 #define HAS_ADD_SAVED_STATE_PC 1        /* add_saved_state_pc() in release kernels */
 #include <arm64/arm64e_compat.h>
@@ -166,14 +167,15 @@ out:
 uint64_t arm64e_kext_replaced, arm64e_kext_left;
 
 /*
- * a64e_kext_eor3=1: emulates EOR3, which the Cortex-A76 lacks, in kexts of the boot kernel
- * collection. arm64e_compat_kexts() records their code sections that contain one. Every other
- * undefined instruction in the kernel, EOR3 in kexts loaded later included, still panics.
+ * Emulates EOR3, which the Cortex-A76 lacks, in kexts of the boot kernel collection, such as Apple's
+ * FairPlayIOKit. arm64e_compat_kexts() records their code sections that contain one. Every other
+ * undefined instruction in the kernel, EOR3 in kexts loaded later included, still panics, and with
+ * a64e_kext_eor3=0 these do too.
  *
  * Works on q0 to q31 in the trap's own frame (SPILL_REGISTERS), from which they are restored. Takes
  * no lock, never sleeps, runs at any interrupt level.
  */
-static TUNABLE(bool, a64e_kext_eor3, "a64e_kext_eor3", false);
+static TUNABLE(bool, a64e_kext_eor3, "a64e_kext_eor3", true);
 uint64_t arm64e_kext_eor3;                      /* machdep.arm64e_kext_eor3 */
 #define IS_EOR3(i) (((i) & 0xFFE08000u) == 0xCE000000u)
 #define KEXT_CODES 32
@@ -267,6 +269,7 @@ static TUNABLE(int, wsmetal, "wsmetal", -1);
 
 #define PACDA_X16_X17 0xDAC10A30u
 #define LONG_WAIT 0xF2C000C1u           /* movk x1, #6, lsl #32: see software_compositor() */
+#define SHORTER_WAIT 0xF2C00041u        /* movk x1, #2, lsl #32: 13 s */
 
 uint64_t arm64e_traps;                          /* traps for an instruction that has a replacement */
 uint64_t arm64e_own, arm64e_in_file;            /* replaced in the process's own pages; in a file's, outside the shared cache */
@@ -816,6 +819,8 @@ arm64e_compat_written(memory_object_control_t file, bool ever)
 	}
 }
 
+static bool in_code(vm_shared_region_t region, user_addr_t pc);
+
 /*
  * False: nothing written. An address in the shared region proves nothing: a process can map other
  * memory there. *cache: the page is the shared cache's and must not be copied.
@@ -837,6 +842,8 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 	/* Before any other lock: this takes the task's and the one for all regions. */
 	vm_shared_region_t region = pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + shared_region_size() ?
 	    vm_shared_region_get(current_task()) : NULL;
+	/* Before the map's locks, too. A word of a stub (`old` is 0) lies behind the library's sections. */
+	const bool code = region != NULL && (old == 0 || in_code(region, pc));
 	VM_MAP_LOCK_CTX_DECLARE(ctx);
 	if (vm_map_range_sh_lock(ctx, &locked, page, page + PAGE_SIZE,
 	    VMRL_SH_STREAM_NO_HOLES | VMRL_SH_DESCEND_INTO_CONSTANT | VMRL_SH_NO_MIN_MAX_CHECK) != KERN_SUCCESS) {
@@ -850,13 +857,16 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 
 		if (vm_map_lock_ctx_is_descended(ctx)) {
 			*cache = true;
-			if (region != NULL && vm_shared_region_vm_map(region) == ctx->vmlc_map) {
+			if (code && vm_shared_region_vm_map(region) == ctx->vmlc_map) {
 				vm_object_lock_shared(object);
 				done = change_in_place(object, offset, page, w, old, new, false);      /* unlocks */
 			}
 		} else if (pmap_get_vm_map_cs_enforced(vm_map_pmap(map))) {
-			/* Code must come from a signed file: change its page, unless mapped shared. */
-			if (entry->needs_copy || object->internal) {
+			/*
+			 * Code must come from a signed file: change its page, unless mapped shared. ldraa and ldrab are emulated: only
+			 * ten of their bits are fixed, so data beside the code can look like one.
+			 */
+			if (!is_ldra(old) && (entry->needs_copy || object->internal)) {
 				vm_object_lock(object);
 				done = change_in_place(object, offset, page, w, old, new, true);        /* unlocks */
 				if (done) {
@@ -1049,6 +1059,10 @@ static bool metal_check_found;          /* set by software_compositor() */
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 extern int IOGraphicsForWindowServer(char *plugin, size_t size);        /* IOKitBSDInit.cpp */
 extern bool metal_plugin_exists(const char *name);                      /* kern_exec.c */
+extern int gpu_page_copy(const char *plugin);                           /* gpu_page.c */
+extern void IOHideMetalPlugin(bool hide);                               /* IOKitBSDInit.cpp */
+extern uint64_t get_current_unique_pid(void);
+static uint64_t gpu_from_memory;        /* the WindowServer that was the first to have gpu_page_copy()'s plug-in */
 
 /*
  * May WindowServer draw with the GPU? Asked when it reaches its Metal check, once in each start of macOS. If a driver
@@ -1060,16 +1074,27 @@ draws_with_gpu(void)
 	char plugin[64] = "";
 	const int answer = IOGraphicsForWindowServer(plugin, sizeof(plugin));
 
-	if (answer == 1 && !metal_plugin_exists(plugin)) {
+	const int copied = answer == 1 ? gpu_page_copy(plugin) : -1;
+	if (copied == 1) {
+		gpu_from_memory = get_current_unique_pid();
+	} else if (copied == 0) {
+		IOHideMetalPlugin(true);
+		printf("arm64e: WindowServer draws without the GPU: its plug-in is not copied\n");
+		return false;
+	} else if (answer == 1 && !metal_plugin_exists(plugin)) {
 		printf("arm64e: WindowServer draws without the GPU: %s.bundle is not on the disk\n", plugin);
 		return false;
 	}
-	printf("arm64e: WindowServer draws with%s\n", answer == 1 ? " the GPU" : answer == 0 ? "out the GPU, as its driver asks" :
-	    answer == -1 ? " the GPU, if Metal finds it: its driver does not say" : "out a GPU: there is no driver");
+	printf("arm64e: WindowServer %s\n", answer == 1 ? "may draw with the GPU: its plug-in is found" :
+	    answer == 0 ? "draws without the GPU, as its driver or a failed copy asks" :
+	    answer == -1 ? "draws with the GPU if Metal finds it: its driver does not say" : "draws without a GPU: there is no driver");
 	return answer == 1 || answer == -1;
 }
 #else
 #define draws_with_gpu() false
+#define IOHideMetalPlugin(hide)
+#define get_current_unique_pid() 0
+static const uint64_t gpu_from_memory = 0;
 #endif
 
 /*
@@ -1079,7 +1104,10 @@ draws_with_gpu(void)
  * whether it is this function, and the other places are only looked for if it is, near where
  * 26.5 has them.
  *
- * True: another program is here before WindowServer. The PACDA stays, or WindowServer would not trap.
+ * With the GPU and a plug-in from memory, nobody could type the password if WindowServer ended each time. So it does not
+ * abort and goes on without the GPU after 13 s. If it ends all the same, the next one draws without the GPU.
+ *
+ * True: another program is here before WindowServer, or another WindowServer may come. The PACDA stays, or it would not trap.
  */
 static bool
 software_compositor(user_addr_t pacda)
@@ -1092,7 +1120,7 @@ software_compositor(user_addr_t pacda)
 	uint32_t a, b;
 
 	if (copyin_atomic32(seconds, &a) != 0 || copyin_atomic32(timeout, &b) != 0 ||
-	    (a != long_wait && a != 0xD503201F) || (b != to_abort && b != 0xB5000095)) {
+	    (a != long_wait && a != SHORTER_WAIT && a != 0xD503201F) || (b != to_abort && b != 0xB5000095)) {
 		return false;
 	}
 	metal_check_found = true;
@@ -1100,10 +1128,21 @@ software_compositor(user_addr_t pacda)
 	if (!current_proc_is_windowserver()) {
 		return true;
 	}
-	if (wsmetal != 0 && a == long_wait && b == to_abort && draws_with_gpu()) {
-		return false;
-	}
-	if (a == long_wait && b == to_abort) {
+	bool again = false;
+	if (a == SHORTER_WAIT) {
+		if (gpu_from_memory == get_current_unique_pid()) {
+			return true;
+		}
+		IOHideMetalPlugin(true);
+		if (patch(seconds, SHORTER_WAIT, 0xD503201F)) {
+			printf("arm64e: WindowServer ended with the plug-in from memory: now it draws without the GPU\n");
+		}
+	} else if (wsmetal != 0 && a == long_wait && b == to_abort && draws_with_gpu()) {
+		if (gpu_from_memory != get_current_unique_pid()) {
+			return false;
+		}
+		again = patch(timeout, to_abort, 0xB5000095) && patch(seconds, long_wait, SHORTER_WAIT);
+	} else if (a == long_wait && b == to_abort) {
 		/* cbnz x21, the return. With this alone it waits longer but does not abort. */
 		if (patch(timeout, to_abort, 0xB5000095) && patch(seconds, long_wait, 0xD503201F)) {
 			printf("arm64e: WindowServer may draw without Metal\n");
@@ -1145,7 +1184,7 @@ software_compositor(user_addr_t pacda)
 		    (int64_t)(at + 8 - place));
 	}
 	if (!macos27) {
-		return false;
+		return again;
 	}
 	/*
 	 * In macOS 27 drawing without Metal never sets _backdrop_invalidations_finalized, and
@@ -1166,7 +1205,7 @@ software_compositor(user_addr_t pacda)
 	} else if (copyin_atomic32(at + 8, &a) == 0 && a == IF_NOT_FINALIZED && patch(at + 8, IF_NOT_FINALIZED, SKIP_BACKDROP)) {
 		printf("arm64e: WindowServer draws layers with a backdrop (code %lld bytes from its usual place)\n", (int64_t)(at + 8 - place));
 	}
-	return false;
+	return again;
 }
 
 /* The current process ends with an error. A WindowServer that software_compositor() does not know aborts after 30 s. */
@@ -1482,6 +1521,219 @@ library_start(const char *path)
 static const char *const left_alone[] = { "Osprey", "AuthKit", "AppleAccount", "AOSKit" };
 
 /* Finds the shared cache library with `pc`. Every offset and count is bounded. */
+/*
+ * Which parts of the shared cache are instructions, by the lists of sections of its libraries. The constants of the libraries are
+ * mapped executable, too, and some look like an instruction to be replaced. Each library is looked up once; its parts stay in a
+ * table, in order. There is a table for each cache: macOS's, that of its BaseSystem, DriverKit's.
+ */
+#define PARTS   16384                           /* macOS 27.3.1 needs 12000 if each library is used */
+#define MOST    16                              /* of one library */
+struct part { uint32_t start, end: 31, code: 1; };      /* in words from the beginning of the cache */
+static struct parts { uint32_t region; unsigned count; user_addr_t cache; struct part *part; } parts[4];
+static unsigned parts_next;
+static LCK_MTX_DECLARE(parts_lock, &cache_group);
+
+/* 1: instructions, 0: data, -1: not known yet. parts_lock is held. */
+static int
+part_of(const struct parts *t, uint32_t word)
+{
+	unsigned low = 0, high = t->count;
+
+	while (low < high) {
+		const unsigned k = (low + high) / 2;
+
+		if (t->part[k].start <= word) {
+			low = k + 1;
+		} else {
+			high = k;
+		}
+	}
+	return low != 0 && word < t->part[low - 1].end ? t->part[low - 1].code : -1;
+}
+
+/*
+ * The parts of the library that begins at `start`. 0: its list of sections is not as expected. -1: it cannot be read now.
+ */
+static int
+library_parts(user_addr_t cache, uint64_t start, struct part part[MOST])
+{
+	const user_addr_t library = cache + start;
+	struct mach_header_64 h;
+	uint32_t at = sizeof(h);
+
+	if (!fetch(library, &h, sizeof(h))) {
+		return -1;
+	}
+	if (h.magic != MH_MAGIC_64 || h.sizeofcmds > (1u << 20)) {
+		return 0;
+	}
+	for (uint32_t i = 0; i < h.ncmds && at + sizeof(struct segment_command_64) <= sizeof(h) + h.sizeofcmds; i++) {
+		struct segment_command_64 g;
+		uint64_t end;
+		int n = 0;
+
+		if (!fetch(library + at, &g, sizeof(g))) {
+			return -1;
+		}
+		if (g.cmdsize < sizeof(struct load_command)) {
+			return 0;
+		}
+		if (g.cmd != LC_SEGMENT_64 || strncmp(g.segname, "__TEXT", sizeof(g.segname)) != 0) {
+			at += g.cmdsize;
+			continue;
+		}
+		if (g.nsects > 256 || start + g.vmsize >= (1ull << 33)) {
+			return 0;
+		}
+		end = g.vmaddr;
+		part[n++] = (struct part){ .start = (uint32_t)(start / 4) };
+		for (uint32_t k = 0; k < g.nsects; k++) {
+			struct section_64 t;
+
+			if (!fetch(library + at + sizeof(g) + k * sizeof(t), &t, sizeof(t))) {
+				return -1;
+			}
+			if (t.addr < end || t.size > g.vmsize || t.addr + t.size > g.vmaddr + g.vmsize) {
+				return 0;
+			}
+			if (t.size == 0) {
+				continue;
+			}
+			const bool instructions = (t.flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) != 0;
+			if (instructions != part[n - 1].code) {
+				if (n == MOST) {
+					return 0;
+				}
+				/* What lies between two sections is no code. */
+				part[n - 1].end = (uint32_t)((start + (instructions ? t.addr : end) - g.vmaddr) / 4);
+				part[n].start = part[n - 1].end;
+				part[n++].code = instructions;
+			}
+			end = t.addr + t.size;
+		}
+		part[n - 1].end = (uint32_t)((start + g.vmsize) / 4);
+		return n;
+	}
+	return 0;
+}
+
+/*
+ * The parts of the library that pc is in. Between two libraries lie the branches that they share, so that is one part, of
+ * instructions. 0: not known now.
+ */
+static int
+parts_around(user_addr_t cache, user_addr_t pc, struct part part[MOST])
+{
+	struct { uint32_t offset, count; } images;
+	struct { uint64_t address, times[2]; uint32_t path, pad; } image;
+	const uint64_t at = pc - cache;
+	uint64_t base, start = 0, next = (1ull << 33) - 4;
+	uint32_t mappings, low = 0, high;
+	char magic[4];
+	int n = 1;
+
+	if (!fetch(cache, magic, 4) || memcmp(magic, "dyld", 4) != 0 || !fetch(cache + 0x10, &mappings, 4) || mappings > 0x10000 ||
+	    !fetch(cache + mappings, &base, 8) || !fetch(cache + 0x1C0, &images, 8) || images.offset > (1u << 24) || images.count > 20000) {
+		return 0;
+	}
+	/* The list is in the order of the libraries' addresses. */
+	for (high = images.count; low < high;) {
+		const uint32_t k = (low + high) / 2;
+
+		if (!fetch(cache + images.offset + k * sizeof(image), &image, sizeof(image))) {
+			return 0;
+		}
+		if (image.address - base <= at) {
+			start = image.address - base;
+			low = k + 1;
+		} else {
+			next = MIN(next, image.address - base);
+			high = k;
+		}
+	}
+	part[0] = (struct part){ };
+	if (low != 0) {
+		if ((n = library_parts(cache, start, part)) < 0) {
+			return 0;
+		}
+		if (n > 0 && at / 4 < part[n - 1].end) {
+			return n;
+		}
+		if (n == 0) {
+			static bool told;
+
+			if (!told) {
+				told = true;
+				printf("arm64e: a library in the shared cache has other sections than expected: all of it counts as code\n");
+			}
+			part[0] = (struct part){ .start = (uint32_t)(start / 4) };
+		} else {
+			part[0] = (struct part){ .start = part[n - 1].end };
+		}
+	}
+	part[0].end = (uint32_t)(next / 4);
+	part[0].code = 1;
+	return 1;
+}
+
+/* Whether pc is in a part of the shared region with instructions. False if that is not known now: then the word is emulated. */
+static bool
+in_code(vm_shared_region_t region, user_addr_t pc)
+{
+	const uint32_t id = region->sr_id;
+	struct part part[MOST] = { };
+	struct parts *t;
+	user_addr_t cache;
+	uint32_t word;
+	bool has_table;
+	unsigned k;
+	int n;
+	int is = -1;
+
+	lck_mtx_lock(&parts_lock);
+	for (t = parts; t < parts + 4; t++) {
+		if (t->part != NULL && t->region == id && pc >= t->cache) {
+			is = part_of(t, (uint32_t)((pc - t->cache) / 4));
+			break;
+		}
+	}
+	has_table = t < parts + 4;
+	lck_mtx_unlock(&parts_lock);
+	if (is >= 0) {
+		return is;
+	}
+	cache = cache_start();
+	if (cache == 0 || pc < cache || (n = parts_around(cache, pc, part)) == 0) {
+		return false;
+	}
+	word = (uint32_t)((pc - cache) / 4);
+	for (k = 0; k + 1 < (unsigned)n && word >= part[k].end; k++) {
+	}
+	is = part[k].code;
+
+	struct part *fresh = has_table ? NULL : kalloc_data(PARTS * sizeof(struct part), Z_WAITOK | Z_ZERO), *old = fresh;
+	lck_mtx_lock(&parts_lock);
+	for (t = parts; t < parts + 4 && (t->part == NULL || t->region != id); t++) {
+	}
+	if (t == parts + 4 && fresh != NULL) {
+		t = &parts[parts_next++ % 4];
+		old = t->part;                                  /* the oldest one, or none */
+		*t = (struct parts){ .region = id, .cache = cache, .part = fresh };
+	}
+	if (t < parts + 4 && part_of(t, word) < 0 && t->count + n <= PARTS) {
+		for (k = t->count; k > 0 && t->part[k - 1].start > part[0].start; k--) {
+			t->part[k + n - 1] = t->part[k - 1];
+		}
+		memcpy(&t->part[k], part, n * sizeof(part[0]));
+		t->count += n;
+	}
+	lck_mtx_unlock(&parts_lock);
+	if (old != NULL) {
+		kfree_data(old, PARTS * sizeof(struct part));
+	}
+	return is;
+}
+
 static bool
 library_of(user_addr_t cache, user_addr_t pc, struct stubbed *s)
 {
@@ -1719,15 +1971,48 @@ own_room(user_addr_t pc, unsigned n)
 	return -1;
 }
 
-/* A stub in the process's own room. *none: nothing else in this page gets one either. stubs_lock is held. */
+/*
+ * From vm_map_fork(), before it locks the map. Until arm64e_compat_forked() the parent gets no new stub. The map entries are
+ * copied one after the other: the child could get a branch without its stub, and later put another stub in that place.
+ */
+void
+arm64e_compat_fork(vm_map_t parent)
+{
+	if (a64e_stubs == 0) {
+		return;
+	}
+	lck_mtx_lock(&stubs_lock);
+	parent->a64e_forks++;
+	lck_mtx_unlock(&stubs_lock);
+}
+
+void
+arm64e_compat_forked(vm_map_t parent)
+{
+	if (a64e_stubs == 0) {
+		return;
+	}
+	lck_mtx_lock(&stubs_lock);
+	parent->a64e_forks--;
+	lck_mtx_unlock(&stubs_lock);
+}
+
+/*
+ * A stub in the process's own room. *none: nothing else in this page gets one either. *other: not now, but it may the next
+ * time. stubs_lock is held.
+ */
 static bool
-own_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned row, bool *none)
+own_stub(user_addr_t pc, uint32_t first, uint32_t *stub, unsigned n, unsigned row, bool *none, bool *other)
 {
 	vm_map_t map = current_map();
 	user_addr_t at;
 	uint32_t is;
 	int r;
 
+	if (map->a64e_forks != 0) {
+		*other = true;
+		return false;
+	}
 	if (!lasting_code(pc)) {
 		*none = true;
 		return false;
@@ -1839,7 +2124,7 @@ row_to_stub(user_addr_t pc, uint32_t i)
 		return false;
 	}
 	lck_mtx_lock(&stubs_lock);
-	done = in_cache(pc) ? cache_stub(pc, words, stub, n, row, &other) : own_stub(pc, first, stub, n, row, &none);
+	done = in_cache(pc) ? cache_stub(pc, words, stub, n, row, &other) : own_stub(pc, first, stub, n, row, &none, &other);
 	if (done) {
 		arm64e_stubs++;
 		arm64e_in_stubs += row;

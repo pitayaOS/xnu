@@ -9200,25 +9200,37 @@ metal_plugin_exists(const char *name)
 	return false;
 }
 
-bool current_proc_is_windowserver(void);
-bool
-current_proc_is_windowserver(void)
+static bool
+current_proc_runs_windowserver(void)
 {
 	static const char windowserver[] = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer";
-	const uid_t account = 88;       /* _windowserver */
 	char path[sizeof(windowserver) + 1];
 	int length = sizeof(path);
 	bool is = false;
 	vnode_t vp;
 
-	if (kauth_getuid() != account) {        /* its real user ID is 0 */
-		return false;
-	}
 	vp = proc_getexecutablevnode(current_proc());
 	if (vp != NULLVP) {
 		is = vnode_mount(vp) == vnode_mount(rootvnode) && vn_getpath(vp, path, &length) == 0 && strcmp(path, windowserver) == 0;
 		vnode_put(vp);
 	}
 	return is;
+}
+
+#define WINDOWSERVER_ACCOUNT 88         /* _windowserver */
+
+bool current_proc_is_windowserver(void);
+bool
+current_proc_is_windowserver(void)
+{
+	return kauth_getuid() == WINDOWSERVER_ACCOUNT && current_proc_runs_windowserver();
+}
+
+/* It starts as root and takes on its account later. Its real user ID stays 0. */
+bool current_proc_starts_windowserver(void);
+bool
+current_proc_starts_windowserver(void)
+{
+	return (kauth_getuid() == 0 || kauth_getuid() == WINDOWSERVER_ACCOUNT) && current_proc_runs_windowserver();
 }
 #endif

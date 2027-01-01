@@ -65,6 +65,11 @@ ml_static_if_entry_patch(static_if_entry_t sie, int branch)
 		asm volatile (""
 		     /* patch the instruction */
                      "str     %w1, [%0]"     "\n\t"
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+		     /* as in caches_asm.s: on other cores instruction fetches may not see the data cache */
+                     "dc      cvau, %0"      "\n\t"
+                     "dsb     ish"           "\n\t"
+#endif /* !defined(APPLE_ARM64_ARCH_FAMILY) */
 #if !__ARM_IC_NOALIAS_ICACHE__
 		     /* invalidate icache cacheline */
                      "ic      ivau, %0"      "\n\t"

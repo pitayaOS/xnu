@@ -37,6 +37,8 @@
 #define BCM2712_GIC_TIMER_EL1 27U
 #define BCM2712_GIC_TIMER_EL2 26U
 #define BCM2712_GIC_TIMER bcm2712_gic_timer
+/* With a kernel at EL2, EL1's virtual timer belongs to the guests of Hypervisor.framework. */
+#define BCM2712_GIC_GUEST_TIMER BCM2712_GIC_TIMER_EL1
 
 /*
  * Native-endian Apple DT cells, not a Linux GIC interrupt specifier. Operations on a PPI must

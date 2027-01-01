@@ -75,6 +75,7 @@ EXPORT_FILES = \
 	extmod_statistics.h \
 	hv_io_notifier.h \
 	hv_support.h \
+	hv_support_kern.h \
 	hv_support_kext.h \
 	ipc_mig.h \
 	ipc_misc.h \
@@ -143,6 +144,7 @@ XNU_ONLY_EXPORTS = \
 	btlog.h \
 	cpc.h \
 	cpc_private.h \
+	gpu_page.h \
 	host_statistics.h \
 	iotrace.h \
 	ipc_kobject.h \

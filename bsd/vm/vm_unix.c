@@ -1259,6 +1259,13 @@ shared_region_check_np(
 		proc_getpid(p), p->p_comm,
 		(uint64_t)uap->start_address));
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern bool gpu_page_in_use;                    /* gpu_page.c */
+	extern void gpu_page_begin(void);
+	if (__improbable(gpu_page_in_use)) {
+		gpu_page_begin();
+	}
+#endif
 	/*
 	 * Special value of start_address used to indicate that map_with_linking() should
 	 * no longer be allowed in this process

@@ -3065,6 +3065,25 @@ mac_vnode_check_dataprotect_set(vfs_context_t ctx, struct vnode *vp, uint32_t *d
 	return error;
 }
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+/* Asks one security policy once more to judge a volume, after it has been told that it is mounted. See gpu_page_mounted(). */
+bool mac_mount_label_associate_again(vfs_context_t ctx, struct mount *mp, const char *policy);
+bool
+mac_mount_label_associate_again(vfs_context_t ctx, struct mount *mp, const char *policy)
+{
+	kauth_cred_t cred = vfs_context_ucred(ctx);
+	bool asked = false;
+
+	MAC_POLICY_ITERATE({
+		if (mpc->mpc_ops->mpo_mount_label_associate != NULL && strcmp(mpc->mpc_name, policy) == 0) {
+		        mpc->mpc_ops->mpo_mount_label_associate(cred, mp, mac_mount_label(mp));
+		        asked = true;
+		}
+	});
+	return asked;
+}
+#endif
+
 void
 mac_mount_notify_mount(vfs_context_t ctx, struct mount *mp)
 {

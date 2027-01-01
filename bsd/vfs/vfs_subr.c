@@ -1599,6 +1599,10 @@ vfs_switch_root(const char *incoming_vol_old_path,
 
 	int error;
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern void gpu_page_end(void);                 /* gpu_page.c */
+	gpu_page_end();
+#endif
 	printf("%s : shuffling mount points : %s <-> / <-> %s\n", __FUNCTION__, incoming_vol_old_path, outgoing_vol_new_path);
 
 	if (outgoing_vol_new_path[0] == '/') {

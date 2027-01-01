@@ -433,6 +433,7 @@ CFLAGS_GEN = $(DEBUG_CFLAGS) -nostdlibinc \
 	-fmerge-all-constants \
 	-fno-c++-static-destructors \
 	-Wframe-larger-than=0 -Wno-frame-larger-than \
+	-fmacro-prefix-map=$(SRCROOT)/= -fmacro-prefix-map=$(OBJROOT)/= \
 	$(OTHER_CFLAGS)
 
 CFLAGS_RELEASE	=

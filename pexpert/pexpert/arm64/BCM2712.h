@@ -37,6 +37,14 @@
  */
 #define KERNEL_EL2_SUPPORT 1
 #define KERNEL_EL2_PHYSICAL_TIMER 1
+/*
+ * Faults of the Cortex-A76 r4p1 that the kernel has to work round, see osfmk/arm64/cortex_a76.c.
+ * HAS_ERRATA_4193800: a TLB invalidation for all cores has to be done twice.
+ * ARM_SPECTRE_BHB_LOOP: this many branches on the way in from user space (CVE-2022-23960).
+ */
+#define HAS_ERRATA_4193800 1
+#define ARM_SPECTRE_BHB_LOOP 24
+
 
 #define __ARM_ARCH__ 8
 #define __ARM_VMSA__ 8

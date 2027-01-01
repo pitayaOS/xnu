@@ -201,6 +201,11 @@ MARK_AS_HIBERNATE_DATA static vm_offset_t dockchannel_uart_base = 0;
 
 #ifdef PL011_UART
 static volatile pl011_registers_t *pl011_registers = NULL;
+#if DEVELOPMENT || DEBUG
+/* For code that cannot call anything; hv_switch.s. */
+vm_offset_t pl011_uart_address(void);
+vm_offset_t pl011_uart_address(void) { return (vm_offset_t)pl011_registers; }
+#endif
 static LCK_GRP_DECLARE(pl011_rx_lock_group, "pl011-rx");
 static LCK_SPIN_DECLARE(pl011_rx_lock, &pl011_rx_lock_group);
 static bool pl011_rx_irq_ready;

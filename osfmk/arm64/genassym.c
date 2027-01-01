@@ -440,6 +440,10 @@ main(int     argc,
 	    "SOP_EXCEPTION_RING_SIZE must be a power of 2");
 	DECLARE("SOP_EXCEPTION_RING_INDEX_MASK", SOP_EXCEPTION_RING_SIZE - 1);
 
+#if ARM_SPECTRE_BHB_LOOP
+	STATIC_IF_KEY_DECLARE_TRUE(clear_branch_history); DECLARE_STATIC_IF_METADATA(clear_branch_history);
+#endif /* ARM_SPECTRE_BHB_LOOP */
+
 #if DEVELOPMENT || DEBUG
 	STATIC_IF_KEY_DECLARE_TRUE(static_if_test_key_true); DECLARE_STATIC_IF_METADATA(static_if_test_key_true);
 	STATIC_IF_KEY_DECLARE_TRUE(static_if_test_key_true_to_false); DECLARE_STATIC_IF_METADATA(static_if_test_key_true_to_false);

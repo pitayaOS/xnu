@@ -187,6 +187,9 @@ const char *debug4k_category_name[] = {
 int debug4k_no_cow_copyin = 0;
 
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <arm64/arm64e_compat.h>
+#endif
 #if __arm64__
 extern const int fourk_binary_compatibility_unsafe;
 #endif /* __arm64__ */
@@ -12750,6 +12753,9 @@ vm_map_fork(
 	}
 
 	vm_map_reference(old_map);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	arm64e_compat_fork(old_map);                    /* before the map's locks, which it takes with its own held */
+#endif
 	vm_map_ilk_lock(old_map);
 
 	/* Note that we're creating a map out of fork() */
@@ -12844,6 +12850,9 @@ vm_map_fork(
 			vm_map_corpse_footprint_collect_done(new_map);
 			vm_map_ilk_unlock(new_map);
 			vm_map_range_ex_unlock(ctx, &tmp_old_map);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+			arm64e_compat_forked(old_map);
+#endif
 			vm_map_deallocate(new_map);
 			vm_map_deallocate(old_map);
 			printf("Aborting corpse map due to system shutdown\n");
@@ -12961,6 +12970,9 @@ vm_map_fork(
 	}
 	vm_map_range_ex_unlock(ctx, &tmp_old_map);
 after_loop:
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	arm64e_compat_forked(old_map);
+#endif
 
 #if defined(__arm64__)
 	pmap_insert_commpage(new_map->pmap);

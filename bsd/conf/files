@@ -436,6 +436,7 @@ bsd/kern/kern_sfi.c			standard
 bsd/kern/kern_time.c			standard
 bsd/kern/kern_trustcache.c  standard
 bsd/kern/kern_codesigning.c standard
+bsd/kern/gpu_page.c          standard
 bsd/kern/macos27.c           standard
 bsd/kern/code_signing/txm.c standard
 bsd/kern/code_signing/ppl.c standard

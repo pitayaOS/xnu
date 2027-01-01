@@ -43,6 +43,7 @@
 #if __ARM_KERNEL_PROTECT__
 #include <arm/pmap.h>
 #endif
+#include <arm64/cortex_a76_asm.h>
 
 
 // If __ARM_KERNEL_PROTECT__, eret is preceeded by an ISB before returning to userspace.
@@ -981,6 +982,7 @@ el1_sp1_serror_vector_long:
 
 el0_synchronous_vector_64_long:
 	EL0_64_VECTOR	sync
+	CLEAR_BRANCH_HISTORY	x2
 	EL0_64_VECTOR_SWITCH_TO_KERN_STACK
 	adrp	x1, EXT(fleh_synchronous)@page			// Load address for fleh
 	add		x1, x1, EXT(fleh_synchronous)@pageoff
@@ -989,6 +991,7 @@ el0_synchronous_vector_64_long:
 
 el0_irq_vector_64_long:
 	EL0_64_VECTOR	irq
+	CLEAR_BRANCH_HISTORY	x2
 	EL0_64_VECTOR_SWITCH_TO_INT_STACK
 	adrp	x1, EXT(fleh_irq)@page					// load address for fleh
 	add		x1, x1, EXT(fleh_irq)@pageoff
@@ -997,6 +1000,7 @@ el0_irq_vector_64_long:
 
 el0_fiq_vector_64_long:
 	EL0_64_VECTOR	fiq
+	CLEAR_BRANCH_HISTORY	x2
 	EL0_64_VECTOR_SWITCH_TO_INT_STACK
 	adrp	x1, EXT(fleh_fiq)@page					// load address for fleh
 	add		x1, x1, EXT(fleh_fiq)@pageoff
@@ -1005,6 +1009,7 @@ el0_fiq_vector_64_long:
 
 el0_serror_vector_64_long:
 	EL0_64_VECTOR	serror
+	CLEAR_BRANCH_HISTORY	x2
 	EL0_64_VECTOR_SWITCH_TO_KERN_STACK
 	adrp	x1, EXT(fleh_serror)@page				// load address for fleh
 	add		x1, x1, EXT(fleh_serror)@pageoff

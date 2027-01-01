@@ -58,6 +58,9 @@
 #include <machine/limits.h>
 #include <machine/machine_cpc.h>
 
+#if HYPERVISOR
+#include <arm64/hv/hv.h>
+#endif
 #include <pexpert/arm/protos.h>
 #include <pexpert/arm64/apple_arm64_cpu.h>
 #include <pexpert/arm64/apple_arm64_regs.h>
@@ -2807,6 +2810,12 @@ handle_svc(arm_saved_state_t *state)
 		case MACH_ARM_TRAP_CONTTIME:
 			handle_mach_continuous_time_trap(state);
 			return;
+#if HYPERVISOR
+		case HV_TRAP_NUMBER:
+			set_user_saved_state_reg(state, 0, (int64_t)hv_trap(get_saved_state_reg(state, 0),
+			    get_saved_state_reg(state, 1)));
+			return;
+#endif
 		}
 
 		/* Counting perhaps better in the handler, but this is how it's been done */

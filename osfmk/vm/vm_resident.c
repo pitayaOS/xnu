@@ -99,6 +99,7 @@
 #include <libkern/kernel_mach_header.h>
 #include <kern/backtrace.h>
 #include <kern/telemetry.h>
+#include <kern/hv_support.h>
 
 #include <vm/vm_protos_internal.h>
 #include <vm/memory_object.h>
@@ -967,6 +968,11 @@ vm_page_free_queue_enter(vm_memory_class_t class, vm_page_t mem, ppnum_t pnum)
 		LCK_MTX_ASSERT(&vm_page_queue_free_lock, LCK_MTX_ASSERT_OWNED);
 	}
 
+#if HYPERVISOR && defined(__arm64__)
+	if (__improbable(hv_check_is_on)) {
+		hv_check_free_page(pnum);
+	}
+#endif
 	assert(!pmap_is_noencrypt(VM_PAGE_GET_PHYS_PAGE(mem)));
 	assert(mem->vmp_pageq.next == 0 && mem->vmp_pageq.prev == 0 &&
 	    mem->vmp_listq.next == 0 && mem->vmp_listq.prev == 0 &&

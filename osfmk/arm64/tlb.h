@@ -30,6 +30,11 @@
 
 #include <arm64/proc_reg.h>
 #include <machine/atomic.h>
+#if HAS_ERRATA_4193800
+#include <machine/static_if.h>
+
+STATIC_IF_KEY_DECLARE_TRUE(tlbi_twice);
+#endif /* HAS_ERRATA_4193800 */
 
 #define tlbi_addr(x) ((((x) >> 12) & TLBI_ADDR_MASK) << TLBI_ADDR_SHIFT)
 #define tlbi_asid(x) (((uintptr_t)(x) & TLBI_ASID_MASK) << TLBI_ASID_SHIFT)
@@ -56,6 +61,15 @@ sync_tlb_flush(void)
 #else
 	__builtin_arm_dsb(DSB_ISH);
 #endif /* HAS_FEAT_XS */
+#if HAS_ERRATA_4193800
+	/*
+	 * A store that another core began with the old translation can still reach memory after TLBI and DSB
+	 * (CVE-2025-10263). It cannot after a second TLBI and DSB; what the second TLBI names does not matter.
+	 */
+	if (probable_static_if(tlbi_twice)) {
+		asm volatile ("tlbi vale1is, xzr" "\n\t" "dsb ish" : : : "memory");
+	}
+#endif /* HAS_ERRATA_4193800 */
 	__builtin_arm_isb(ISB_SY);
 }
 

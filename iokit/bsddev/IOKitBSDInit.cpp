@@ -563,19 +563,107 @@ IOGraphicsForWindowServer(char *plugin, size_t size)
 		}
 		OSObject *draws = service->copyProperty("GPUDrawsWindowServer");
 		OSObject *name = service->copyProperty("MetalPluginName");
+		OSObject *hidden = service->copyProperty("MetalPluginNameHidden");      /* IOHideMetalPlugin() */
 		OSString *string = OSDynamicCast(OSString, name);
 		if (draws == kOSBooleanTrue && string != NULL) {
 			strlcpy(plugin, string->getCStringNoCopy(), size);
 			answer = 1;
 		} else {
-			answer = MAX(answer, draws == kOSBooleanFalse ? 0 : -1);
+			answer = MAX(answer, draws == kOSBooleanFalse || hidden != NULL ? 0 : -1);
 		}
 		OSSafeReleaseNULL(draws);
 		OSSafeReleaseNULL(name);
+		OSSafeReleaseNULL(hidden);
 	}
 	OSSafeReleaseNULL(services);
 	OSSafeReleaseNULL(matching);
 	return answer;
+}
+
+/*
+ * Metal finds the plug-in by the property MetalPluginName. Hidden, no program gets the GPU that does not have it yet, and
+ * whoever has the plug-in loaded keeps it.
+ */
+void
+IOHideMetalPlugin(bool hide)
+{
+	static const char *const names[] = { "MetalPluginName", "MetalPluginNameHidden" };
+	OSDictionary *matching = IOService::serviceMatching("IOAccelerator");
+	OSIterator *services = matching ? IOService::getMatchingServices(matching) : NULL;
+
+	while (OSObject *next = services ? services->getNextObject() : NULL) {
+		IOService *service = OSDynamicCast(IOService, next);
+		OSObject *name = service ? service->copyProperty(names[!hide]) : NULL;
+		if (name != NULL) {
+			service->setProperty(names[hide], name);
+			service->removeProperty(names[!hide]);
+			name->release();
+		}
+	}
+	OSSafeReleaseNULL(services);
+	OSSafeReleaseNULL(matching);
+}
+
+bool
+IOInRecovery(void)
+{
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	OSObject *property = chosen ? chosen->copyProperty("osenvironment") : NULL;
+	OSData *name = OSDynamicCast(OSData, property);
+	const bool recovery = name != NULL && name->getLength() >= sizeof("recoveryos") &&
+	    memcmp(name->getBytesNoCopy(), "recoveryos", sizeof("recoveryos")) == 0;
+
+	OSSafeReleaseNULL(property);
+	OSSafeReleaseNULL(chosen);
+	return recovery;
+}
+
+extern unsigned long gPhysBase;
+
+/*
+ * What the boot loader has put into memory for gpu_page.c: `PitayaPage` in /chosen/memory-map, its address and size in 64
+ * bits each, and `pitaya-page-sha256` in /chosen. Like a RAM disk it has to lie below topOfKernelData. False with `wrong` if
+ * it cannot be used, without if there is none.
+ */
+bool
+IOPageInMemory(const uint8_t **data, size_t *size, uint8_t sum[32], const char **wrong)
+{
+	IORegistryEntry *map = IORegistryEntry::fromPath("/chosen/memory-map", gIODTPlane);
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	OSObject *property = map ? map->copyProperty("PitayaPage") : NULL;
+	OSObject *checksum = chosen ? chosen->copyProperty("pitaya-page-sha256") : NULL;
+	OSData *place = OSDynamicCast(OSData, property), *digest = OSDynamicCast(OSData, checksum);
+	const uint64_t top = ((const boot_args *)PE_state.bootArgs)->topOfKernelData;
+	uint64_t start = 0, length = 0;
+
+	*wrong = NULL;
+	if (property != NULL && (place == NULL || place->getLength() != 2 * sizeof(uint64_t))) {
+		*wrong = "it is not 16 bytes";
+	} else if (property != NULL) {
+		memcpy(&start, place->getBytesNoCopy(), sizeof(start));
+		memcpy(&length, place->getBytesNoCopy(sizeof(start), sizeof(length)), sizeof(length));
+	}
+	const bool there = *wrong != NULL || start != 0 || length != 0;
+	if (there && *wrong == NULL) {
+		if (length == 0 || length > INT32_MAX || ((start | length) & PAGE_MASK) != 0) {
+			*wrong = "it is not whole pages";
+		} else if (start < gPhysBase || start >= top || length > top - start) {
+			*wrong = "it is not in the memory kept for the kernel";
+		} else if (ml_static_ptovirt(start + length - PAGE_SIZE) != ml_static_ptovirt(start) + length - PAGE_SIZE) {
+			*wrong = "it is not in one piece";
+		} else if (digest == NULL || digest->getLength() != 32) {
+			*wrong = "pitaya-page-sha256 is not 32 bytes";
+		} else {
+			*data = (const uint8_t *)ml_static_ptovirt(start);
+			*size = length;
+			memcpy(sum, digest->getBytesNoCopy(), 32);
+		}
+	}
+	OSSafeReleaseNULL(checksum);
+	OSSafeReleaseNULL(property);
+	OSSafeReleaseNULL(chosen);
+	OSSafeReleaseNULL(map);
+	return there && *wrong == NULL;
 }
 #endif
 

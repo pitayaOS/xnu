@@ -1959,6 +1959,13 @@ update:
 		IOBSDMountChange(mp, kIOMountChangeMount);
 #if CONFIG_MACF
 		mac_mount_notify_mount(ctx, mp);
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		extern bool gpu_page_awaits_mount;              /* gpu_page.c */
+		extern void gpu_page_mounted(vfs_context_t ctx, mount_t mp);
+		if (__improbable(gpu_page_awaits_mount)) {
+			gpu_page_mounted(ctx, mp);
+		}
+#endif
 #endif /* CONFIG_MACF */
 	} else {
 		/* If we fail a fresh mount, there should be no vnodes left hooked into the mountpoint. */
