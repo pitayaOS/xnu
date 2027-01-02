@@ -27,15 +27,16 @@
  */
 /* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
-#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/csr.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
+#include <sys/namei.h>
 #include <sys/sysctl.h>
 #include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/vnode_internal.h>
 
 #if CONFIG_CSR_FROM_DT
 
@@ -55,16 +56,14 @@ static SECURITY_READ_ONLY_LATE(csr_config_t) csr_config = 0;
 
 /*
  * A start with a text login (getty) in place of the desktop. The loader says so, for this one start, with text-start = <1> in /chosen.
- * The first thing that launchd asks when it starts is whether the file system is restricted, and if so it ignores that WindowServer,
- * loginwindow and logind are switched off in its own list. In such a start this one question is answered with no, once for each time
- * that launchd is executed: macOS begins in its BaseSystem, and behind the change of the root launchd executes itself anew. What it asks
- * later (hundreds of times, when it looks whether a file is Apple's) and what any other process asks gets the same answers as always.
+ * WindowServer, loginwindow and logind are switched off in launchd's own list then. But launchd takes that only for the services that
+ * Apple names in a file on the system volume, and these three are not in it. So in such a start process 1 reads that file with the
+ * three names in the place of three others, for which macOS has no service any more. See csr_text_list_read().
  *
- * launchd keeps this answer until it is executed again: in such a start it lets root switch off, stop and signal Apple's services, as
- * with SIP off. What the kernel itself checks stays as it is. See syscall_csr_check().
+ * The file and its pages in memory stay as they are, and no other process reads anything else than what is in it. System Integrity
+ * Protection is the same as in every start, for launchd too.
  */
-static SECURITY_READ_ONLY_LATE(bool) csr_text_start = false;
-static int csr_text_told = -1;          // the version of process 1, new with each exec, that has had its answer
+SECURITY_READ_ONLY_LATE(bool) csr_text_start = false;     /* sys_generic.c looks at it, too */
 
 /* Only to be read. It is there if the kernel knows the mark, and 1 if this start has it. */
 static int
@@ -74,6 +73,100 @@ sysctl_text_start SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, &(int){ csr_text_start }, sizeof(int));
 }
 SYSCTL_PROC(_kern, OID_AUTO, text_start, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_text_start, "I", "a start with a text login in place of the desktop");
+/* A kernel without this name tells launchd in such a start that System Integrity Protection is off. */
+SYSCTL_INT(_kern, OID_AUTO, text_start_sip, CTLFLAG_RD | CTLFLAG_LOCKED, (int *)NULL, 1, "System Integrity Protection stays whole in a start with a text login");
+
+#define CSR_TEXT_LIST "/System/Library/Sandbox/com.apple.xpc.launchd.rootless.plist"
+
+/* Each pair has the same length. */
+#define CSR_TEXT_NAMES 3
+static const struct {
+	const char *there, *shown;
+} csr_text_names[CSR_TEXT_NAMES] = {
+	{ "<key>com.apple.AppleFileServer</key>", "<key>com.apple.WindowServer</key>   " },
+	{ "<key>com.apple.deviceinterfaced</key>", "<key>com.apple.loginwindow</key>     " },
+	{ "<key>com.apple.listen_kdb</key>", "<key>com.apple.logind</key>    " },
+};
+
+/* Where `word` is in the text, if it is there exactly once. Else -1 */
+static ssize_t
+csr_text_find(const char *text, size_t size, const char *word)
+{
+	const size_t length = strlen(word);
+	ssize_t found = -1;
+
+	for (size_t i = 0; i + length <= size; i++) {
+		if (memcmp(text + i, word, length) == 0) {
+			if (found >= 0) {
+				return -1;
+			}
+			found = (ssize_t)i;
+		}
+	}
+	return found;
+}
+
+/* All three or nothing. */
+static bool
+csr_text_list_change(char *text, size_t size)
+{
+	ssize_t at[CSR_TEXT_NAMES];
+	const ssize_t first = csr_text_find(text, size, "<key>RemovableServices</key>");
+	size_t end;
+
+	if (first < 0) {
+		return false;
+	}
+	/* The end of that dictionary, which has nothing but names and <true/> in it. */
+	for (end = (size_t)first; end + 7 <= size && memcmp(text + end, "</dict>", 7) != 0; end++) {
+	}
+	for (size_t i = 0; i < CSR_TEXT_NAMES; i++) {
+		at[i] = csr_text_find(text, size, csr_text_names[i].there);
+		if (at[i] < first || (size_t)at[i] >= end || strlen(csr_text_names[i].there) != strlen(csr_text_names[i].shown)) {
+			return false;
+		}
+	}
+	for (size_t i = 0; i < CSR_TEXT_NAMES; i++) {
+		memcpy(text + at[i], csr_text_names[i].shown, strlen(csr_text_names[i].shown));
+	}
+	return true;
+}
+
+/*
+ * Called for a read() of process 1 (sys_generic.c). Whether it is the read of that list in a start with a text login: of the file on the
+ * root volume, not only of one with that path.
+ */
+bool
+csr_text_list_wanted(vnode_t vp)
+{
+	char *path;
+	int length = MAXPATHLEN;
+	bool is = false;
+
+	if (!csr_text_start || proc_getpid(current_proc()) != 1 || vnode_getwithref(vp) != 0) {
+		return false;
+	}
+	if (vnode_vtype(vp) == VREG && vnode_mount(vp) == vnode_mount(rootvnode)) {
+		path = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_ZERO);
+		if (vn_getpath(vp, path, &length) == 0) {
+			is = strcmp(path, CSR_TEXT_LIST) == 0;
+		}
+		zfree(ZV_NAMEI, path);
+	}
+	(void)vnode_put(vp);
+	return is;
+}
+
+/* `text` is what was read, in a buffer of the kernel's. `whole`: it is the file from its beginning to its end. */
+void
+csr_text_list_read(char *text, size_t size, bool whole)
+{
+	if (whole && csr_text_list_change(text, size)) {
+		printf("csr: a text start: launchd may leave WindowServer, loginwindow and logind off\n");
+	} else {
+		printf("csr: a text start: launchd's list of services is another one, nothing changed\n");
+	}
+}
 
 // WARNING: Used extremely early during boot. See csr_bootstrap().
 static bool
@@ -397,15 +490,7 @@ syscall_csr_check(struct csrctl_args *args)
 		return error;
 	}
 
-	error = csr_check(mask);
-#if CONFIG_CSR_FROM_DT
-	if (error == EPERM && csr_text_start && mask == CSR_ALLOW_UNRESTRICTED_FS && proc_getpid(current_proc()) == 1 &&
-	    os_atomic_xchg(&csr_text_told, proc_pidversion(current_proc()), relaxed) != proc_pidversion(current_proc())) {
-		printf("csr: a text start: launchd treats root as with SIP off\n");
-		error = 0;
-	}
-#endif
-	return error;
+	return csr_check(mask);
 }
 
 int

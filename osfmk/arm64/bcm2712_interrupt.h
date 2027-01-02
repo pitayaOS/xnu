@@ -64,9 +64,27 @@ int64_t bcm2712_psci_cpu_on(uint64_t physical_cpu, uint64_t entry,
     uint64_t context);
 int64_t bcm2712_psci_system_reset(void);
 int64_t bcm2712_psci_system_off(void);
+
+/* For BCM2712PlatformExpert: when the next sleep ends at the latest, in mach_continuous_time() (0: never), and what ended the last one. */
+#define BCM2712_WOKEN_BY_PERSON         1U      /* a key, a button */
+#define BCM2712_WOKEN_BY_NETWORK        2U
+#define BCM2712_WOKEN_BY_ALARM          3U      /* else the INTID, 16 or more */
+void bcm2712_sleep_set_alarm(uint64_t when);
+uint32_t bcm2712_sleep_ended_by(const char **name);
+/*
+ * A driver's check is called every 30 ms in sleep, on the first core with interrupts off, while all else stands still. It may
+ * read and write registers and its driver's own memory, nothing else: no lock, no log, no waiting, and no interrupt switched
+ * on or off. It returns 0, or one of the numbers above to end the sleep.
+ */
+bool bcm2712_sleep_check(uint32_t (*check)(void *), void *target, bool add, const char *name);
+/* On the way back: the core goes on. startCPU() in the place of PSCI's CPU_ON */
+void bcm2712_sleep_call_core(int cpu);
 uint32_t bcm2712_gic_intid_count(void);
 uint32_t bcm2712_gic_current_cpu(void);
 void bcm2712_gic_validate_cpu(void);
+bool bcm2712_gic_pending(uint32_t intid);
+/* After a loss of power, on the first core: as bcm2712_gic_init(). The lines have to be configured again. */
+void bcm2712_gic_restart(void);
 
 /* Installed once, never removed. */
 typedef bool (*bcm2712_irq_dispatch_t)(void *, uint32_t);

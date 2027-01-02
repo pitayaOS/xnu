@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #define LOCK_PRIVATE 1
 
@@ -865,6 +866,11 @@ lck_mtx_lock_slow(
 		LCK_MTX_ACQUIRED(lock, lock->lck_mtx_grp,
 		    mode != LCK_MTX_MODE_SLEEPABLE,
 		    state.data & LCK_MTX_PROFILE);
+		return;
+	}
+#else /* CONFIG_DTRACE */
+	if (state.val == 0) {
+		/* The caller has it already, and came only for lck_mtx_check_preemption() */
 		return;
 	}
 #endif /* CONFIG_DTRACE */

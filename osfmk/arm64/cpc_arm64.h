@@ -23,6 +23,7 @@
 // limitations under the License.
 //
 // @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+// Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md.
 
 #pragma once
 
@@ -41,6 +42,29 @@ __BEGIN_DECLS
 #else // CPMU_64BIT_PMCS
 #define CPC_CPMU_MAX_COUNT ((1ULL << 47) - 1)
 #endif // !CPMU_64BIT_PMCS
+
+#if HAS_ARM_PMUV3
+
+// See cpc_pmuv3.c.
+union cpc_machine_regs {
+	struct _cpc_pmuv3_regs {
+		// The counters in use, one bit for each slot.
+		uint32_t cpr_slots;
+		// PMEVTYPER<n>_EL0: event and exception levels.
+		uint32_t cpr_types[CPMU_PMC_COUNT - 2];
+	} cmr_pmuv3;
+};
+
+/// The event register of a configurable counter, for kpc.
+uint32_t cpc_pmuv3_event_type(unsigned int slot);
+
+/// Somebody wants to count: from now on cycles and instructions are accounted to threads, on all cores. Not from an interrupt.
+void cpc_pmuv3_count(void);
+
+/// Whether the interrupt of the counters arrives, as the board has found out.
+extern bool cpc_pmi_supported;
+
+#else // HAS_ARM_PMUV3
 
 union cpc_machine_regs {
 	struct _cpc_arm64_cpmu_regs {
@@ -114,11 +138,20 @@ cpc_pmi_pending(uint64_t * restrict pmcr0_out,
 	return pmi;
 }
 
+#endif // !HAS_ARM_PMUV3
+
 // Called by the second level exception handler when a PMI FIQ occurs.
 void cpc_fiq(void *cpu, uint64_t pmcr0, uint64_t upmsr);
 
 struct cpc_cpu {
 	uint64_t ccp_cpmu_pmi_count;
+#if HAS_ARM_PMUV3
+	// What a counter of 32 bits has counted above them.
+	uint64_t ccp_high[CPMU_PMC_COUNT];
+	// The kernel accounts cycles and instructions to threads, from these sums on. See cpc_pmuv3_count().
+	bool ccp_counting;
+	struct cpc_cycles_instrs ccp_begin;
+#endif // HAS_ARM_PMUV3
 	struct cpc_counter ccp_cpmu_counters[CPMU_PMC_COUNT];
 	struct cpc_deadlines ccp_cpmu_deadlines[CPMU_PMC_COUNT];
 };

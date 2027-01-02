@@ -56,6 +56,9 @@
 #include <os/hash.h>
 
 #include <libkern/amfi/amfi.h>
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <kern/safari_gpu.h>
+#endif
 
 #if CONFIG_MACF
 
@@ -3663,6 +3666,17 @@ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
 
 	obj = regEntry->copyProperty(name);
 	if (obj) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		if (__improbable(safari_gpu == 1) && strcmp(name, "MetalPluginName") == 0) {
+			OSString * plugin = OSDynamicCast(OSString, obj);
+			const char * other = plugin ? safari_gpu_name(plugin->getCStringNoCopy()) : NULL;
+			OSString * string = other ? OSString::withCString(other) : NULL;
+			if (string) {
+				obj->release();
+				return string;
+			}
+		}
+#endif
 		return obj;
 	}
 

@@ -1,4 +1,5 @@
 /*	$FreeBSD: src/sys/netinet6/ipsec.h,v 1.4.2.2 2001/07/03 11:01:54 ume Exp $	*/
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /*	$KAME: ipsec.h,v 1.44 2001/03/23 08:08:47 itojun Exp $	*/
 
 /*
@@ -332,6 +333,7 @@ struct ipsec_history {
 };
 
 extern int ipsec_debug;
+extern bool ipsec_allowed;
 
 extern struct ipsecstat ipsecstat;
 extern struct secpolicy ip4_def_policy;

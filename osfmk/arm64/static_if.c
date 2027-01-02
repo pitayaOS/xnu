@@ -24,6 +24,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, December 2026; see CREDITS.md. */
 
 #include <mach/vm_types.h>
 #include <machine/static_if.h>

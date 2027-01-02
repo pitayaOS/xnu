@@ -23,6 +23,7 @@
 // limitations under the License.
 //
 // @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+// Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md.
 
 #include <kern/cpc.h>
 #include <stdbool.h>
@@ -99,6 +100,11 @@ uint64_t
 cpc_hw_max_period(cpc_hw_t __assert_only hw)
 {
 	assert3u(hw, ==, CPC_HW_CPMU);
+#if HAS_ARM_PMUV3
+	if (!cpc_pmi_supported) {
+		return 0; // Nothing would ever reach a deadline.
+	}
+#endif // HAS_ARM_PMUV3
 	return CPC_CPMU_MAX_COUNT - 1;
 }
 

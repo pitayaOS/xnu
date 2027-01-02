@@ -1740,6 +1740,7 @@ Lwfi_retention:
 
 
 #else /* !defined(APPLE_ARM64_ARCH_FAMILY) */
+#if !PLATFORM_PREPARES_FOR_SLEEP	/* the board has its own: nothing resets this one's core when it wakes */
 	.text
 	.align 2
 	.globl EXT(arm64_prepare_for_sleep)
@@ -1751,6 +1752,7 @@ Lwfi_inst:
 	isb		sy
 	wfi
 	b		Lwfi_inst
+#endif /* !PLATFORM_PREPARES_FOR_SLEEP */
 
 /*
  * Force WFI to use clock gating only

@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /* Copyright (c) 1995 NeXT Computer, Inc. All Rights Reserved */
 /*
  * Copyright (c) 1982, 1986, 1989, 1991, 1993
@@ -2781,6 +2782,12 @@ pgrp_del_member(struct pgrp *pgrp, struct proc *p)
 	LIST_REMOVE(p, p_pglist);
 	if (LIST_EMPTY(&pgrp->pg_members)) {
 		os_atomic_or(&pgrp->pg_refcount, PGRP_REF_EMPTY, relaxed);
+		/* kern.consmute = 3 ends with the group that has set it: a program that is killed cannot set it back. */
+		extern int cn_mute;             /* osfmk/console/serial_general.c */
+		extern pid_t cn_mute_group;     /* kern_sysctl.c */
+		if (__improbable(cn_mute >= 3 && pgrp->pg_id == cn_mute_group)) {
+			cn_mute = 0;
+		}
 	}
 	pgrp_unlock(pgrp);
 }

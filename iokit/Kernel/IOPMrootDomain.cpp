@@ -73,6 +73,9 @@
 #include <os/log_private.h>
 #include <pexpert/device_tree.h>
 #include <pexpert/protos.h>
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>
+#endif
 #include <AssertMacros.h>
 
 #include <sys/time.h>
@@ -250,7 +253,7 @@ static void powerButtonDownCallout( thread_call_param_t, thread_call_param_t );
 static OSPtr<const OSSymbol> copyKextIdentifierWithAddress(vm_address_t address);
 
 static int  IOPMConvertSecondsToCalendar(clock_sec_t secs, IOPMCalendarStruct * dt);
-static clock_sec_t IOPMConvertCalendarToSeconds(const IOPMCalendarStruct * dt);
+clock_sec_t IOPMConvertCalendarToSeconds(const IOPMCalendarStruct * dt);
 #define YMDTF       "%04d/%02d/%d %02d:%02d:%02d"
 #define YMDT(cal)   ((int)(cal)->year), (cal)->month, (cal)->day, (cal)->hour, (cal)->minute, (cal)->second
 
@@ -1551,6 +1554,19 @@ sysctl_jetsam_properties_product_type SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_hw, OID_AUTO, jetsam_properties_product_type,
     CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
     NULL, 0, sysctl_jetsam_properties_product_type, "A", "jetsam_properties_product_type");
+
+#if PLATFORM_SLEEP_HAS_SWITCH
+static TUNABLE(bool, gSleepAllowed, "sleep", true);
+
+static int
+sysctl_sleep_allowed SYSCTL_HANDLER_ARGS
+{
+	return sysctl_io_number(req, gSleepAllowed && !gSleepDisabledFlag, sizeof(int), NULL, NULL);
+}
+
+static SYSCTL_PROC(_kern, OID_AUTO, sleep_allowed, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
+    NULL, 0, sysctl_sleep_allowed, "I", "macOS may sleep in this start");
+#endif
 
 static SYSCTL_INT(_debug, OID_AUTO, noidle, CTLFLAG_RW, &gNoIdleFlag, 0, "");
 static SYSCTL_INT(_debug, OID_AUTO, swd_sleep_timeout, CTLFLAG_RW, &gSwdSleepTimeout, 0, "");
@@ -8144,7 +8160,7 @@ IOPMConvertSecondsToCalendar(clock_sec_t secs, IOPMCalendarStruct * dt)
 	return 1;
 }
 
-static clock_sec_t
+clock_sec_t
 IOPMConvertCalendarToSeconds(const IOPMCalendarStruct * dt)
 {
 	const unsigned int *    dbm = daysbymonth;
@@ -8507,6 +8523,11 @@ IOPMrootDomain::dispatchPowerEvent(
 					gSleepDisabledFlag = 0;
 				}
 			}
+#if PLATFORM_SLEEP_HAS_SWITCH
+			if (!gSleepAllowed) {
+				gSleepDisabledFlag = 1;
+			}
+#endif
 
 			if (lowBatteryCondition || thermalEmergencyState) {
 				if (lowBatteryCondition) {

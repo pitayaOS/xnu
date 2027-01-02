@@ -283,6 +283,19 @@ extern int copyin_once(user_addr_t user_addr, uint64_t *value, vm_size_t nbytes)
 extern int copyout_once(uint64_t value, user_addr_t user_addr, vm_size_t nbytes);
 extern off_t ubc_getsize(struct vnode *vp);
 
+/*
+ * Is `m` what the process has at `page`? `w`: the word's place in `m`. A program with pages of 4 KB sees a quarter of `m`
+ * there, the one with that word.
+ */
+static bool
+runs_there(vm_map_address_t page, vm_page_t m, unsigned w)
+{
+	vm_map_t map = current_map();
+	const pmap_paddr_t piece = vm_map_trunc_page(w * sizeof(uint32_t), vm_map_page_mask(map));
+
+	return pmap_find_pa(vm_map_pmap(map), page) == ptoa(VM_PAGE_GET_PHYS_PAGE(m)) + piece;
+}
+
 static void
 put(uint32_t *word, uint32_t old, uint32_t new)
 {
@@ -310,7 +323,7 @@ change_own(vm_object_t object, vm_object_offset_t offset, vm_map_address_t page,
 	vm_page_t m = vm_page_lookup(object, offset);
 
 	if (m == VM_PAGE_NULL || m->vmp_busy || m->vmp_unusual || m->vmp_cleaning || m->vmp_laundry || vm_page_is_fictitious(m) ||
-	    (shared && pmap_find_pa(vm_map_pmap(current_map()), page) != ptoa(VM_PAGE_GET_PHYS_PAGE(m)))) {
+	    (shared && !runs_there(page, m, w))) {
 		return false;
 	}
 	uint32_t *words = (uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m)));
@@ -482,7 +495,7 @@ change_in_place(vm_object_t object, vm_object_offset_t offset, vm_map_address_t 
 		object = below;
 	}
 	if (m != VM_PAGE_NULL && object->alive && !object->terminating && !m->vmp_busy && !m->vmp_unusual && !m->vmp_cleaning && !m->vmp_laundry &&
-	    !vm_page_is_fictitious(m) && pmap_find_pa(vm_map_pmap(current_map()), page) == ptoa(VM_PAGE_GET_PHYS_PAGE(m)) &&
+	    !vm_page_is_fictitious(m) && runs_there(page, m, w) &&
 	    (!file || object->internal || file_page_may_change(object, m))) {
 		uint32_t *words = (uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m)));
 
@@ -551,7 +564,7 @@ change_in_dyld(vm_object_t object, vm_object_offset_t offset, vm_map_address_t p
 		goto out;
 	}
 	if (m->vmp_busy || m->vmp_unusual || m->vmp_cleaning || m->vmp_laundry || vm_page_is_fictitious(m) ||
-	    pmap_find_pa(vm_map_pmap(current_map()), page) != ptoa(VM_PAGE_GET_PHYS_PAGE(m)) || !file_page_may_change(object, m)) {
+	    !runs_there(page, m, w) || !file_page_may_change(object, m)) {
 		goto out;
 	}
 	put(&((uint32_t *)phystokv(ptoa(VM_PAGE_GET_PHYS_PAGE(m))))[w], old, new);
@@ -821,6 +834,22 @@ arm64e_compat_written(memory_object_control_t file, bool ever)
 
 static bool in_code(vm_shared_region_t region, user_addr_t pc);
 
+/* The pages of the shared region in which a word was replaced since the start, each counted once */
+#define SEEN_PAGES (1u << 20)                   /* 16 GB */
+static uint32_t seen_pages[SEEN_PAGES / 32];
+uint64_t arm64e_cache_pages;
+
+static void
+count_page(user_addr_t pc)
+{
+	const uint64_t page = (pc - SHARED_REGION_BASE_ARM64) / PAGE_SIZE;
+	const uint32_t bit = 1u << (page % 32);
+
+	if (page < SEEN_PAGES && !(os_atomic_or_orig(&seen_pages[page / 32], bit, relaxed) & bit)) {
+		os_atomic_inc(&arm64e_cache_pages, relaxed);
+	}
+}
+
 /*
  * False: nothing written. An address in the shared region proves nothing: a process can map other
  * memory there. *cache: the page is the shared cache's and must not be copied.
@@ -830,22 +859,23 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 {
 	vm_map_t map = current_map(), locked = map;
 	vm_map_offset_t page = vm_map_trunc_page(pc, vm_map_page_mask(map));
-	unsigned w = (unsigned)(pc & PAGE_MASK) / 4;
+	unsigned w;
 	vm_map_entry_t entry;
 	kern_return_t kr;
 	bool done = false;
 
 	*cache = false;
-	if (VM_MAP_PAGE_SIZE(map) != PAGE_SIZE) {
-		return false;
-	}
 	/* Before any other lock: this takes the task's and the one for all regions. */
 	vm_shared_region_t region = pc >= SHARED_REGION_BASE_ARM64 && pc < SHARED_REGION_BASE_ARM64 + shared_region_size() ?
 	    vm_shared_region_get(current_task()) : NULL;
-	/* Before the map's locks, too. A word of a stub (`old` is 0) lies behind the library's sections. */
-	const bool code = region != NULL && (old == 0 || in_code(region, pc));
+	/*
+	 * Before the map's locks, too. A word of a stub (`old` is 0) lies behind the library's sections. Programs with pages of
+	 * 4 KB have a shared region of their own, which the first of them fills: what it says about itself proves nothing, and
+	 * the pages are those of all other programs. So there every instruction is emulated.
+	 */
+	const bool code = region != NULL && VM_MAP_PAGE_SIZE(map) == PAGE_SIZE && (old == 0 || in_code(region, pc));
 	VM_MAP_LOCK_CTX_DECLARE(ctx);
-	if (vm_map_range_sh_lock(ctx, &locked, page, page + PAGE_SIZE,
+	if (vm_map_range_sh_lock(ctx, &locked, page, page + VM_MAP_PAGE_SIZE(map),
 	    VMRL_SH_STREAM_NO_HOLES | VMRL_SH_DESCEND_INTO_CONSTANT | VMRL_SH_NO_MIN_MAX_CHECK) != KERN_SUCCESS) {
 		goto out;
 	}
@@ -854,6 +884,10 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 	    (entry->protection & VM_PROT_EXECUTE) && VME_OBJECT(entry) != VM_OBJECT_NULL) {
 		vm_object_t object = VME_OBJECT(entry);
 		vm_object_offset_t offset = vm_map_lock_ctx_offset_for_parent_address(ctx, page);
+
+		/* The object has pages of 16 KB, also when the program's are of 4 KB */
+		w = (unsigned)((offset & PAGE_MASK) + (pc & vm_map_page_mask(map))) / sizeof(uint32_t);
+		offset = vm_object_trunc_page(offset);
 
 		if (vm_map_lock_ctx_is_descended(ctx)) {
 			*cache = true;
@@ -886,6 +920,9 @@ change(user_addr_t pc, uint32_t old, uint32_t new, bool *cache)
 out:
 	if (region != NULL) {
 		vm_shared_region_deallocate(region);
+	}
+	if (done && *cache && old != 0) {
+		count_page(pc);
 	}
 	if (done) {
 		/* Also when another CPU was first: this one may still hold the old instruction. */
@@ -1057,7 +1094,7 @@ static user_addr_t library_start(const char *path);
 static bool metal_check_found;          /* set by software_compositor() */
 
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
-extern int IOGraphicsForWindowServer(char *plugin, size_t size);        /* IOKitBSDInit.cpp */
+extern int gpu_answer(char *plugin, size_t size);                       /* gpu_page.c */
 extern bool metal_plugin_exists(const char *name);                      /* kern_exec.c */
 extern int gpu_page_copy(const char *plugin);                           /* gpu_page.c */
 extern void IOHideMetalPlugin(bool hide);                               /* IOKitBSDInit.cpp */
@@ -1072,7 +1109,7 @@ static bool
 draws_with_gpu(void)
 {
 	char plugin[64] = "";
-	const int answer = IOGraphicsForWindowServer(plugin, sizeof(plugin));
+	const int answer = gpu_answer(plugin, sizeof(plugin));
 
 	const int copied = answer == 1 ? gpu_page_copy(plugin) : -1;
 	if (copied == 1) {
@@ -1283,7 +1320,7 @@ next_in_row(arm_saved_state_t *state)
 	user_addr_t pc = get_saved_state_pc(state);
 	uint32_t i;
 
-	if (!a64e_rows || (pc & PAGE_MASK) == 0 || current_thread()->machine.DebugData != NULL ||
+	if (!a64e_rows || (pc & vm_map_page_mask(current_map())) == 0 || current_thread()->machine.DebugData != NULL ||
 	    (get_saved_state_cpsr(state) & PSR64_SS) != 0 || copyin_atomic32(pc, &i) != 0 || !emulate_vector(i)) {
 		return false;
 	}
@@ -1676,6 +1713,8 @@ parts_around(user_addr_t cache, user_addr_t pc, struct part part[MOST])
 	return 1;
 }
 
+uint64_t arm64e_parts_read, arm64e_parts_ns, arm64e_parts_most_ns;     /* calls of parts_around(), and their time */
+
 /* Whether pc is in a part of the shared region with instructions. False if that is not known now: then the word is emulated. */
 static bool
 in_code(vm_shared_region_t region, user_addr_t pc)
@@ -1703,7 +1742,17 @@ in_code(vm_shared_region_t region, user_addr_t pc)
 		return is;
 	}
 	cache = cache_start();
-	if (cache == 0 || pc < cache || (n = parts_around(cache, pc, part)) == 0) {
+	if (cache == 0 || pc < cache) {
+		return false;
+	}
+	const uint64_t since = mach_absolute_time();
+	uint64_t passed;
+	n = parts_around(cache, pc, part);
+	absolutetime_to_nanoseconds(mach_absolute_time() - since, &passed);
+	os_atomic_inc(&arm64e_parts_read, relaxed);
+	os_atomic_add(&arm64e_parts_ns, passed, relaxed);
+	os_atomic_max(&arm64e_parts_most_ns, passed, relaxed);
+	if (n == 0) {
 		return false;
 	}
 	word = (uint32_t)((pc - cache) / 4);

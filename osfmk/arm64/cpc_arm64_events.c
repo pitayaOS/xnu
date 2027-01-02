@@ -23,6 +23,7 @@
 // limitations under the License.
 //
 // @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+// Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md.
 
 #include <arm/cpuid.h>
 #include <arm64/cpc_arm64.h>
@@ -1132,6 +1133,51 @@ const struct cpc_event_list cpc_known_cpmu_events = {
 		{ .cev_selector = 0x4024, .cev_name = "ARM_MEM_ACCESS_CHECKED" },
 		{ .cev_selector = 0x4025, .cev_name = "ARM_MEM_ACCESS_CHECKED_RD" },
 		{ .cev_selector = 0x4026, .cev_name = "ARM_MEM_ACCESS_CHECKED_WR" },
+	},
+#elif HAS_ARM_PMUV3
+	// The events that Arm has defined for all processors with PMUv3; not every processor counts each of them.
+	.cel_event_count = 40,
+	.cel_events = {
+		{ .cev_selector = 0x0001, .cev_name = "L1I_CACHE_REFILL" },
+		{ .cev_selector = 0x0002, .cev_name = "L1I_TLB_REFILL" },
+		{ .cev_selector = 0x0003, .cev_name = "L1D_CACHE_REFILL" },
+		{ .cev_selector = 0x0004, .cev_name = "L1D_CACHE" },
+		{ .cev_selector = 0x0005, .cev_name = "L1D_TLB_REFILL" },
+		{ .cev_selector = 0x0008, .cev_name = "INST_RETIRED" },
+		{ .cev_selector = 0x0009, .cev_name = "EXC_TAKEN" },
+		{ .cev_selector = 0x000a, .cev_name = "EXC_RETURN" },
+		{ .cev_selector = 0x000b, .cev_name = "CID_WRITE_RETIRED" },
+		{ .cev_selector = 0x0010, .cev_name = "BR_MIS_PRED" },
+		{ .cev_selector = 0x0011, .cev_name = "CPU_CYCLES" },
+		{ .cev_selector = 0x0012, .cev_name = "BR_PRED" },
+		{ .cev_selector = 0x0013, .cev_name = "MEM_ACCESS" },
+		{ .cev_selector = 0x0014, .cev_name = "L1I_CACHE" },
+		{ .cev_selector = 0x0015, .cev_name = "L1D_CACHE_WB" },
+		{ .cev_selector = 0x0016, .cev_name = "L2D_CACHE" },
+		{ .cev_selector = 0x0017, .cev_name = "L2D_CACHE_REFILL" },
+		{ .cev_selector = 0x0018, .cev_name = "L2D_CACHE_WB" },
+		{ .cev_selector = 0x0019, .cev_name = "BUS_ACCESS" },
+		{ .cev_selector = 0x001a, .cev_name = "MEMORY_ERROR" },
+		{ .cev_selector = 0x001b, .cev_name = "INST_SPEC" },
+		{ .cev_selector = 0x001c, .cev_name = "TTBR_WRITE_RETIRED" },
+		{ .cev_selector = 0x001d, .cev_name = "BUS_CYCLES" },
+		{ .cev_selector = 0x0020, .cev_name = "L2D_CACHE_ALLOCATE" },
+		{ .cev_selector = 0x0021, .cev_name = "BR_RETIRED" },
+		{ .cev_selector = 0x0022, .cev_name = "BR_MIS_PRED_RETIRED" },
+		{ .cev_selector = 0x0023, .cev_name = "STALL_FRONTEND" },
+		{ .cev_selector = 0x0024, .cev_name = "STALL_BACKEND" },
+		{ .cev_selector = 0x0025, .cev_name = "L1D_TLB" },
+		{ .cev_selector = 0x0026, .cev_name = "L1I_TLB" },
+		{ .cev_selector = 0x0029, .cev_name = "L3D_CACHE_ALLOCATE" },
+		{ .cev_selector = 0x002a, .cev_name = "L3D_CACHE_REFILL" },
+		{ .cev_selector = 0x002b, .cev_name = "L3D_CACHE" },
+		{ .cev_selector = 0x002d, .cev_name = "L2D_TLB_REFILL" },
+		{ .cev_selector = 0x002f, .cev_name = "L2D_TLB" },
+		{ .cev_selector = 0x0031, .cev_name = "REMOTE_ACCESS" },
+		{ .cev_selector = 0x0034, .cev_name = "DTLB_WALK" },
+		{ .cev_selector = 0x0035, .cev_name = "ITLB_WALK" },
+		{ .cev_selector = 0x0036, .cev_name = "LL_CACHE_RD" },
+		{ .cev_selector = 0x0037, .cev_name = "LL_CACHE_MISS_RD" },
 	},
 #else
 	.cel_event_count = 0,

@@ -39,10 +39,12 @@ __BEGIN_DECLS
 extern bool gpu_page_awaits_mount, gpu_page_in_use;
 
 int gpu_page_copy(const char *plugin);
+int gpu_answer(char *plugin, size_t size);
 void gpu_page_mounted(struct vfs_context *ctx, struct mount *mp);
 void gpu_page_begin(void);
 void gpu_page_end(void);
 void gpu_plugin_mapped(struct vnode *file);
+bool gpu_folder_is_empty(struct vnode *folder);
 
 bool current_proc_is_windowserver(void);                        /* kern_exec.c */
 bool current_proc_starts_windowserver(void);

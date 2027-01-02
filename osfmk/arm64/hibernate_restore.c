@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /*!
  * ARM64-specific functions required to support hibernation exit. Most of this
  * logic won't get used on SPTM-based systems (the SPTM takes over the
@@ -40,6 +41,7 @@
 #include <arm/cpu_data_internal.h>
 #include <arm/cpu_internal.h>
 #include <libkern/section_keywords.h>
+#include <vm/WKdm_new.h>
 
 
 pal_hib_tramp_result_t gHibTramp;
@@ -105,13 +107,16 @@ pal_hib_patchup(pal_hib_ctx_t *ctx)
 #pragma unused(ctx)
 
 
+#if defined(KERNEL_INTEGRITY_CTRR)
 	// cluster CTRR state needs to be reconfigured
 	init_ctrr_cluster_states();
+#endif /* defined(KERNEL_INTEGRITY_CTRR) */
 }
 
 void
 pal_hib_decompress_page(void *src, void *dst, void *scratch, unsigned int compressedSize)
 {
+#if defined(APPLE_ARM64_ARCH_FAMILY)
 	const void *wkdmSrc;
 	if (((uint64_t)src) & 63) {
 		// the wkdm instruction requires that our source buffer be aligned, so copy into an aligned buffer if necessary
@@ -136,6 +141,10 @@ pal_hib_decompress_page(void *src, void *dst, void *scratch, unsigned int compre
 #endif /* defined APPLEH16 || defined APPLEACC8 */
 
 	HIB_ASSERT(result.status == 0);
+#else /* defined(APPLE_ARM64_ARCH_FAMILY) */
+	HIB_ASSERT((((uint64_t)dst) & PAGE_MASK) == 0);
+	WKdm_decompress_16k(src, dst, scratch, compressedSize);
+#endif /* defined(APPLE_ARM64_ARCH_FAMILY) */
 }
 
 // proc_reg's ARM_TTE_TABLE_NS has both NSTABLE and NS set
@@ -285,16 +294,18 @@ map_register_page(map_ctx *ctx, vm_address_t regPage)
 	}
 }
 
-static void
-iterate_bitmaps(const map_ctx *ctx, bool (^callback)(const hibernate_bitmap_t *bank_bitmap))
+// Blocks would need their runtime, which is not in memory yet
+static const hibernate_bitmap_t *
+next_bitmap(const map_ctx *ctx, const hibernate_bitmap_t *bank_bitmap, uint32_t *bank)
 {
-	hibernate_bitmap_t *bank_bitmap = &ctx->bitmap->bank_bitmap[0];
-	for (uint32_t bank = 0; bank < ctx->bitmap->bank_count; bank++) {
-		if (!callback(bank_bitmap)) {
-			return;
-		}
-		bank_bitmap = (hibernate_bitmap_t*)&bank_bitmap->bitmap[bank_bitmap->bitmapwords];
+	if (bank_bitmap == NULL) {
+		*bank = 0;
+		bank_bitmap = &ctx->bitmap->bank_bitmap[0];
+	} else {
+		*bank += 1;
+		bank_bitmap = (const hibernate_bitmap_t *)&bank_bitmap->bitmap[bank_bitmap->bitmapwords];
 	}
+	return *bank < ctx->bitmap->bank_count ? bank_bitmap : NULL;
 }
 
 // during hibernation resume, we can't use the original kernel page table (because we don't know what it was), so we instead
@@ -309,7 +320,9 @@ pal_hib_resume_tramp(uint32_t headerPpnum)
 	IOHibernateHibSegInfo *seg_info = &header->hibSegInfo;
 	uint64_t hib_text_start = ptoa_64(header->restore1CodePhysPage);
 
-	__block map_ctx ctx = {};
+	map_ctx ctx = {};
+	const hibernate_bitmap_t *bank_bitmap = NULL;
+	uint32_t bank;
 	uint64_t map_phys = header_phys
 	    + (offsetof(IOHibernateImageHeader, fileExtentMap)
 	    + header->fileExtentMapSize
@@ -318,16 +331,15 @@ pal_hib_resume_tramp(uint32_t headerPpnum)
 	ctx.bitmap = (hibernate_page_list_t *)map_phys;
 
 	// find the bank describing xnu's map
-	__block uint64_t phys_start = 0, phys_end = 0;
-	iterate_bitmaps(&ctx, ^bool (const hibernate_bitmap_t *bank_bitmap) {
+	uint64_t phys_start = 0, phys_end = 0;
+	while ((bank_bitmap = next_bitmap(&ctx, bank_bitmap, &bank)) != NULL) {
 		if ((bank_bitmap->first_page <= header->restore1CodePhysPage) &&
-		(bank_bitmap->last_page >= header->restore1CodePhysPage)) {
-		        phys_start = ptoa_64(bank_bitmap->first_page);
-		        phys_end = ptoa_64(bank_bitmap->last_page) + PAGE_SIZE;
-		        return false;
+		    (bank_bitmap->last_page >= header->restore1CodePhysPage)) {
+			phys_start = ptoa_64(bank_bitmap->first_page);
+			phys_end = ptoa_64(bank_bitmap->last_page) + PAGE_SIZE;
+			break;
 		}
-		return true;
-	});
+	}
 
 	HIB_ASSERT(phys_start != 0);
 	HIB_ASSERT(phys_end != 0);
@@ -389,17 +401,14 @@ pal_hib_resume_tramp(uint32_t headerPpnum)
 	map_range_start_end(&ctx, last_seg_end, phys_end, mem_slide, MAP_RW);
 
 	// map all of the remaining banks that we didn't already deal with
-	iterate_bitmaps(&ctx, ^bool (const hibernate_bitmap_t *bank_bitmap) {
+	bank_bitmap = NULL;
+	while ((bank_bitmap = next_bitmap(&ctx, bank_bitmap, &bank)) != NULL) {
 		uint64_t bank_start = ptoa_64(bank_bitmap->first_page);
 		uint64_t bank_end = ptoa_64(bank_bitmap->last_page) + PAGE_SIZE;
-		if (bank_start == phys_start) {
-		        // skip this bank since we already covered it above
-		} else {
-		        // map the bank RW
-		        map_range_start_end(&ctx, bank_start, bank_end, mem_slide, MAP_RW);
+		if (bank_start != phys_start) { // that one is covered above
+			map_range_start_end(&ctx, bank_start, bank_end, mem_slide, MAP_RW);
 		}
-		return true;
-	});
+	}
 
 	// map ttbr0 pages
 	ctx.page_table_base = allocate_page(&ctx);

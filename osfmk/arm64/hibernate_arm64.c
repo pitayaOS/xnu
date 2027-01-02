@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /*!
  * ARM64-specific functions required to support hibernation entry, and also to
  * support hibernation exit after wired pages have already been restored.
@@ -93,6 +94,14 @@ hibernate_page_list_allocate(boolean_t log)
 	uint32_t                pages, page_count;
 	hibernate_page_list_t * list;
 	hibernate_bitmap_t *    bitmap;
+
+#if HAS_LOW_PHYS_MEMORY
+	if (gLowPhysSize != 0) {
+		// A second range, which no boot loader brings back: no hibernation
+		HIBLOG("no hibernation with memory below the kernel's\n");
+		return NULL;
+	}
+#endif /* HAS_LOW_PHYS_MEMORY */
 
 	// Allocate a single DRAM range to cover the kernel-managed memory.
 	hibernate_bitmap_t      dram_ranges[1];

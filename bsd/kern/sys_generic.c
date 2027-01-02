@@ -329,6 +329,49 @@ dofileread(vfs_context_t ctx, struct fileproc *fp,
 	return fp_readv(ctx, fp, uio, flags, retval);
 }
 
+#if CONFIG_CSR_FROM_DT
+extern bool csr_text_start;                                                     /* kern_csr.c */
+extern bool csr_text_list_wanted(vnode_t vp);
+extern void csr_text_list_read(char *text, size_t size, bool whole);
+
+/*
+ * A start with a text login: launchd's one read of its list of services that may be switched off. It goes through a buffer of the
+ * kernel's, and what is changed is changed there. So it is in no page of the file, and nobody else can see it.
+ */
+static int
+readv_text_list(vfs_context_t ctx, struct fileproc *fp, uio_t uio, int flags, user_ssize_t *retval)
+{
+	UIO_STACKBUF(own_buf, 1);
+	const size_t room = (size_t)uio_resid(uio);
+	char *text = kalloc_data(room, Z_WAITOK | Z_ZERO);
+	off_t size = 0;
+	uio_t own;
+	int error;
+
+	if (text == NULL) {
+		return ENOMEM;
+	}
+	own = uio_createwithbuffer(1, uio_offset(uio), UIO_SYSSPACE, UIO_READ, &own_buf[0], sizeof(own_buf));
+	error = uio_addiov(own, CAST_USER_ADDR_T(text), room) ? EINVAL : fp_readv(ctx, fp, own, flags, retval);
+	if (error == 0 && *retval > 0) {
+		/* From the beginning, where a plain read() leaves the file's position at the number of bytes that it gave */
+		const bool begins = (flags & FOF_OFFSET) ? uio_offset(uio) == 0 : fp->fp_glob->fg_offset == *retval;
+
+		const vnode_t vp = (vnode_t)fp_get_data(fp);
+		bool whole = false;
+
+		if (begins && vnode_getwithref(vp) == 0) {
+			whole = vnode_size(vp, &size, ctx) == 0 && size == *retval;
+			(void)vnode_put(vp);
+		}
+		csr_text_list_read(text, (size_t)*retval, whole);
+		error = uiomove(text, (int)*retval, uio);
+	}
+	kfree_data(text, room);
+	return error;
+}
+#endif
+
 static int
 readv_internal(struct proc *p, int fd, uio_t uio, int flags,
     user_ssize_t *retval)
@@ -345,6 +388,12 @@ readv_internal(struct proc *p, int fd, uio_t uio, int flags,
 	context = *(vfs_context_current());
 	context.vc_ucred = fp->fp_glob->fg_cred;
 
+#if CONFIG_CSR_FROM_DT
+	if (__improbable(csr_text_start) && proc_getpid(p) == 1 && FILEGLOB_DTYPE(fp->fp_glob) == DTYPE_VNODE && uio_resid(uio) > 0 && uio_resid(uio) <= 64 * 1024 &&
+	    csr_text_list_wanted((vnode_t)fp_get_data(fp))) {
+		error = readv_text_list(&context, fp, uio, flags, retval);
+	} else
+#endif
 	error = fp_readv(&context, fp, uio, flags, retval);
 
 	fp_drop(p, fd, fp, 0);

@@ -25,6 +25,9 @@
 #include <IOKit/IOCPU.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <kern/cpc.h>
+#include <machine/machine_cpc.h>
+#include <kern/sched_prim.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSSymbol.h>
 #include <libkern/OSAtomic.h>
@@ -33,10 +36,14 @@
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 
 #include <arm64/bcm2712_interrupt.h>
+#include <IOKit/IOHibernatePrivate.h>
 
 extern "C" void bcm2712_gic_set_ipi_handler(ipi_handler_t handler);
 extern "C" vm_offset_t reset_vector_vaddr;
 extern "C" void bcm_wait_for_all_cpus(void);
+extern "C" kern_return_t IOCPURunPlatformQuiesceActions(void);
+extern "C" kern_return_t IOCPURunPlatformActiveActions(void);
+extern "C" processor_t thread_bind(processor_t processor);
 
 static volatile SInt32 registeredCPUs;
 static const char *bootCPURegistered = "BCM2712BootCPURegistered";
@@ -61,6 +68,7 @@ private:
 	UInt64 psciEntryAddress;
 	UInt32 psciID;                  /* PSCI CPU_ON target: "psci-mpidr" (QEMU) or "reg" */
 	const OSSymbol *cpuName;
+	bool countersInterrupt;         /* registered, and proven to be the right line */
 
 public:
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -163,19 +171,62 @@ BCM2712CPU::start(IOService *provider)
 		IOService::publishResource(gIOAllCPUInitializedKey,
 		    kOSBooleanTrue);
 	}
+#if CONFIG_CPU_COUNTERS
+	if (cpc_cpmu_supported) {
+		/* On the core itself: a thread there finds its part of the GIC ready, and no other core can reach its PPIs. */
+		thread_bind(machProcessor);
+		thread_block(THREAD_CONTINUE_NULL);
+		PE_cpu_perfmon_interrupt_install_handler(pmiHandler);
+
+		/*
+		 * The right line? A wrong one that is already up would never end, so it is not even switched on. The handler of
+		 * the right one clears this made-up overflow of the cycle counter, and counts nothing.
+		 */
+		OSData *lines = OSDynamicCast(OSData, provider->getProperty("interrupts"));
+		if (lines != nullptr && lines->getLength() >= 2 * sizeof(bcm2712_irq_spec) &&
+		    !bcm2712_gic_pending(static_cast<const bcm2712_irq_spec *>(lines->getBytesNoCopy())[1].intid)) {
+			PE_cpu_perfmon_interrupt_enable(this, true);
+			__builtin_arm_wsr64("PMOVSSET_EL0", 1ULL << 31);
+			IODelay(10);
+			countersInterrupt = !(__builtin_arm_rsr64("PMOVSCLR_EL0") & (1ULL << 31));
+		}
+		if (!countersInterrupt) {
+			cpc_pmi_supported = false;
+			provider->unregisterInterrupt(1);
+			__builtin_arm_wsr64("PMOVSCLR_EL0", 1ULL << 31);
+			IOLog("BCM2712CPU: no interrupt from the counters of CPU %d: no sampling with them, and only "
+			    "cycles and instructions are counted\n", logicalID);
+		}
+		thread_bind(PROCESSOR_NULL);
+	}
+#endif /* CONFIG_CPU_COUNTERS */
 	registerService();
 	return true;
 }
 
 void
-BCM2712CPU::initCPU(__unused bool boot)
+BCM2712CPU::initCPU(bool boot)
 {
 	bcm2712_gic_set_ipi_handler(ipi_handler);
+#if HIBERNATION
+	if (!boot && getCPUNumber() == (UInt32)ml_get_boot_cpu_number() &&
+	    gIOHibernateState == kIOHibernateStateWakingFromHibernate) {
+		bcm2712_gic_restart();
+	}
+#endif /* HIBERNATION */
 	bcm2712_gic_init_cpu();
+	if (!boot && countersInterrupt) {
+		/* See start(): bcm2712_gic_init_cpu() has switched it off if it is a PPI. */
+		getProvider()->enableInterrupt(1);
+	}
 	setCPUState(kIOCPUStateRunning);
 
 	/* The first IPI enables XNU's software signal path on this CPU. */
 	signalCPU(this);
+
+	if (!boot && getCPUNumber() == (UInt32)ml_get_boot_cpu_number()) {
+		IOCPURunPlatformActiveActions();
+	}
 }
 
 kern_return_t
@@ -183,6 +234,14 @@ BCM2712CPU::startCPU(__unused vm_offset_t start_paddr,
     __unused vm_offset_t arg_paddr)
 {
 	UInt64 resetAddress = ml_vtophys(reset_vector_vaddr);
+	bool waits = getCPUState() == kIOCPUStateStopped;       /* in arm64_prepare_for_sleep(), or on its last steps there */
+#if HIBERNATION
+	waits = waits && gIOHibernateState != kIOHibernateStateWakingFromHibernate;
+#endif /* HIBERNATION */
+	if (waits) {
+		bcm2712_sleep_call_core((int)getCPUNumber());
+		return KERN_SUCCESS;
+	}
 	int64_t result = bcm2712_psci_cpu_on(psciID, psciEntryAddress,
 	    resetAddress);
 	if (result != 0) {
@@ -207,13 +266,18 @@ BCM2712CPU::signalCPU(IOCPU *target)
 void
 BCM2712CPU::quiesceCPU(void)
 {
-	panic("BCM2712CPU: CPU quiesce is not implemented");
+	/* On this core itself, the last thing it does. It comes back through arm_init_cpu() and initCPU(). */
+	if (getCPUNumber() == (UInt32)ml_get_boot_cpu_number()) {
+		IOCPURunPlatformQuiesceActions();
+	}
+	ml_arm_sleep();
 }
 
 void
 BCM2712CPU::haltCPU(void)
 {
-	panic("BCM2712CPU: CPU halt is not implemented");
+	/* Before a sleep, on the first core. processor_sleep() follows, and quiesceCPU() on the core itself. */
+	setCPUState(kIOCPUStateStopped);
 }
 
 const OSSymbol *

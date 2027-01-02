@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /*-
  * Copyright (c) 1999,2000,2001 Jonathan Lemon <jlemon@FreeBSD.org>
  * All rights reserved.
@@ -258,6 +259,12 @@ typedef uint64_t kqueue_id_t;
  * - NOTE_WL_UPDATE_QOS or NOTE_WL_DISCOVER_OWNER will have no effect
  *
  * This modifier doesn't affect NOTE_WL_END_OWNERSHIP.
+ *
+ * @const NOTE_WL_HINT_OWNER [in] (only NOTE_WL_SYNC_WAKE with NOTE_WL_DISCOVER_OWNER)
+ * Sent by macOS 27's libdispatch. The loaded value belongs to another queue that targets
+ * this workloop, so its owner may run the workloop or may still wait for it. It is taken
+ * as the owner only if the workloop has neither an owner nor a servicer, and a thread
+ * request replaces it. No knote is attached, and one that exists is neither changed nor woken.
  */
 #define NOTE_WL_THREAD_REQUEST   0x00000001
 #define NOTE_WL_SYNC_WAIT        0x00000004
@@ -269,7 +276,8 @@ typedef uint64_t kqueue_id_t;
 #define NOTE_WL_END_OWNERSHIP    0x00000020
 #define NOTE_WL_DISCOVER_OWNER   0x00000080
 #define NOTE_WL_IGNORE_ESTALE    0x00000100
-#define NOTE_WL_UPDATES_MASK     0x000001f0 /* Mask of all the [in] updates above */
+#define NOTE_WL_HINT_OWNER       0x00000200
+#define NOTE_WL_UPDATES_MASK     0x000003f0 /* Mask of all the [in] updates above */
 
 #define NOTE_WL_UPDATE_OWNER     0 /* ... compatibility define ... */
 

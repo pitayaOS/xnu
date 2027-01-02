@@ -1602,6 +1602,8 @@ vfs_switch_root(const char *incoming_vol_old_path,
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 	extern void gpu_page_end(void);                 /* gpu_page.c */
 	gpu_page_end();
+	extern int cn_mute;                             /* kern.consmute, osfmk/console/serial_general.c */
+	cn_mute = 0;
 #endif
 	printf("%s : shuffling mount points : %s <-> / <-> %s\n", __FUNCTION__, incoming_vol_old_path, outgoing_vol_new_path);
 

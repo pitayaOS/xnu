@@ -751,7 +751,9 @@ arm_init_cpu(
 		// iBoot computes this offset for us and passes it via the hibernation header
 		extern uint64_t hwclock_conttime_offset;
 		hwclock_conttime_offset = gIOHibernateCurrentHeader->hwClockOffset;
+		commpage_update_mach_continuous_time_hw_offset(hwclock_conttime_offset);
 
+#if CONFIG_SPTM || XNU_MONITOR
 		// during hibernation, we captured the idle thread's state from inside the PPL context, so we have to
 		// fix up its preemption count
 		unsigned int expected_preemption_count = (gEnforcePlatformActionSafety ? 2 : 1);
@@ -762,6 +764,7 @@ arm_init_cpu(
 			    expected_preemption_count);
 		}
 		cpu_data_ptr->cpu_active_thread->machine.preemption_count--;
+#endif /* CONFIG_SPTM || XNU_MONITOR */
 	}
 #endif /* HIBERNATION */
 

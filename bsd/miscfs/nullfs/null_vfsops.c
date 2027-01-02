@@ -20,6 +20,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 /*-
  * Portions Copyright (c) 1992, 1993, 1995
@@ -65,6 +66,9 @@
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/mount.h>
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+#include <sys/mount_internal.h>
+#endif
 #include <sys/namei.h>
 #include <sys/proc.h>
 #include <sys/vnode.h>
@@ -138,6 +142,17 @@ nullfs_mount(struct mount * mp, __unused vnode_t devvp, user_addr_t user_data, v
 		return ENOTSUP;
 	}
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* by kernel_mount(), for safari_gpu.c: the same structure, in the kernel's memory */
+	if (mp->mnt_kern_flag & MNTK_KERNEL_MOUNT) {
+		const struct null_mount_conf *from = (const struct null_mount_conf *)user_data;
+
+		conf = *from;
+		count = strlcpy(path, (const char *)(from + 1), sizeof(path)) + 1;
+		goto have_path;
+	}
+#endif
+
 	/* check entitlement */
 	if (!IOCurrentTaskHasEntitlement(NULLFS_ENTITLEMENT)) {
 		return EPERM;
@@ -161,6 +176,9 @@ nullfs_mount(struct mount * mp, __unused vnode_t devvp, user_addr_t user_data, v
 		goto error;
 	}
 
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+have_path:
+#endif
 	/* This could happen if the system is configured for 32 bit inodes instead of
 	 * 64 bit */
 	if (count > sizeof(vfs_statfs(mp)->f_mntfromname)) {

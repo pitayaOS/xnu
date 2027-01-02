@@ -1265,6 +1265,16 @@ shared_region_check_np(
 	if (__improbable(gpu_page_in_use)) {
 		gpu_page_begin();
 	}
+	extern bool safari_gpu_waits;                   /* safari_gpu.c */
+	extern void safari_gpu_begin(void);
+	if (__improbable(safari_gpu_waits)) {
+		safari_gpu_begin();
+	}
+	extern _Atomic bool text_unlock_waits;          /* text_unlock.c */
+	extern void text_unlock_begin(void);
+	if (__improbable(text_unlock_waits)) {
+		text_unlock_begin();
+	}
 #endif
 	/*
 	 * Special value of start_address used to indicate that map_with_linking() should

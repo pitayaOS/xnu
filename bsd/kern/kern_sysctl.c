@@ -5445,9 +5445,24 @@ SYSCTL_PROC(_machdep, OID_AUTO, user_idle_level,
 
 /* osfmk/console/serial_general.c */
 extern int cn_mute;
-SYSCTL_INT(_kern, OID_AUTO, consmute,
-    CTLFLAG_KERN | CTLFLAG_RW | CTLFLAG_LOCKED,
-    &cn_mute, 0, "State of the console muting");
+pid_t cn_mute_group;    /* the process group of whoever has set it, for bsd/dev/arm/km.c */
+
+static int
+sysctl_consmute SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int level = cn_mute, changed = 0;
+	const int error = sysctl_io_number(req, cn_mute, sizeof(level), &level, &changed);
+
+	if (error == 0 && req->newptr != USER_ADDR_NULL) {
+		cn_mute_group = proc_pgrpid(current_proc());
+		cn_mute = level;
+	}
+	return error;
+}
+SYSCTL_PROC(_kern, OID_AUTO, consmute,
+    CTLTYPE_INT | CTLFLAG_KERN | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_consmute, "I", "State of the console muting");
 
 #if DEVELOPMENT || DEBUG
 /*

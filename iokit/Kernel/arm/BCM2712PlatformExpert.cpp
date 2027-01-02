@@ -31,10 +31,19 @@
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 
 #include <arm64/bcm2712_interrupt.h>
+#include <IOKit/pwr_mgt/IOPM.h>
+#include <IOKit/pwr_mgt/IOPMPrivate.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
+#include <kern/clock.h>
+#include <IOKit/IOHibernatePrivate.h>
 #include <arm64/bcm2712_entropy.h>
 #include "BCM2712FirmwareCalls.h"
 
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+#if HIBERNATION
+extern bool gIOHibernateAllowed;                        /* IOHibernateIO.cpp */
+#endif /* HIBERNATION */
+extern clock_sec_t IOPMConvertCalendarToSeconds(const IOPMCalendarStruct *dt);  /* IOPMrootDomain.cpp */
 
 #define super IODTPlatformExpert
 
@@ -51,11 +60,14 @@ public:
 	void PMRegisterDevice(IOService *nub, IOService *device) APPLE_KEXT_OVERRIDE;
 	long getGMTTimeOfDay(void) APPLE_KEXT_OVERRIDE;
 	void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
+	void sleepKernel(void) APPLE_KEXT_OVERRIDE;
 
 private:
 	IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *a, void *b, void *c, void *d) APPLE_KEXT_OVERRIDE;
 	IOReturn firmwareProperty(uint32_t tag, uint32_t *words, uint32_t count);
 	bool clockRegister(bool set, uint32_t number, uint32_t *value);
+	void takeAlarms(void);
+	static IOReturn alarmChanged(OSObject *target, const OSSymbol *setting, OSObject *value, uintptr_t refcon);
 
 	IOLock *_mailLock;
 	vm_offset_t _mail, _message;
@@ -63,6 +75,9 @@ private:
 	volatile UInt32 _mailRefused[8];
 	bool _clock;                                            /* the RTC answers and has a time */
 	long _bootTime;                                         /* seconds since 1970, at mach_absolute_time() 0 */
+	OSObject *_alarmHandle;
+	uint32_t _wakeAfter;                                    /* seconds from the next sleep, 0: no */
+	UInt32 _newAlarms;                                      /* a bit for each of kAlarms: set since the last wake */
 };
 
 OSDefineMetaClassAndStructors(BCM2712PlatformExpert, IODTPlatformExpert)
@@ -96,12 +111,13 @@ overlaps(uint64_t base, uint64_t size, uint64_t other, uint64_t other_size)
  * IOSurface maps the memory of the node /vram and lets programs draw there, whatever its address is.
  * It waits forever for the node's nub, so a wrong node has to leave the tree.
  */
-static void
+/* True: there is such memory, and programs will draw there */
+static bool
 check_picture_memory(void)
 {
 	IORegistryEntry *node = IORegistryEntry::fromPath("/vram", gIODTPlane);
 	if (node == nullptr) {
-		return;
+		return false;
 	}
 	OSData *reg = OSDynamicCast(OSData, node->getProperty("reg"));
 	uint64_t base = 0;
@@ -129,15 +145,16 @@ check_picture_memory(void)
 		node->detachAll(gIODTPlane);
 	}
 	node->release();
+	return wrong == nullptr;
 }
 
 static long
 uptime_seconds(void)
 {
-	clock_sec_t secs;
-	clock_usec_t microsecs;
-	clock_get_system_microtime(&secs, &microsecs);
-	return (long)secs;
+	/* Goes on while the machine sleeps, as macOS asks for the time after waking */
+	uint64_t ns;
+	absolutetime_to_nanoseconds(mach_continuous_time(), &ns);
+	return (long)(ns / NSEC_PER_SEC);
 }
 
 
@@ -261,6 +278,14 @@ BCM2712PlatformExpert::callPlatformFunction(const OSSymbol *name, bool wait, voi
 		}
 		return firmwareProperty(tag, words, count);
 	}
+	/* IOPMrootDomain asks before the first sleep */
+	if (name != nullptr && name->isEqualTo("IOPMSetSleepSupported")) {
+		return kIOReturnSuccess;
+	}
+	/* a: UInt32 (*)(void *target), called while the machine sleeps, see bcm2712_sleep_check(). b: target, c: 1 add, 0 remove, d: a name for the log */
+	if (name != nullptr && name->isEqualTo("bcm2712-wake-check")) {
+		return bcm2712_sleep_check((uint32_t (*)(void *))a, b, c != nullptr, (const char *)d) ? kIOReturnSuccess : kIOReturnNoResources;
+	}
 	return super::callPlatformFunction(name, wait, a, b, c, d);
 }
 
@@ -276,6 +301,15 @@ BCM2712PlatformExpert::clockRegister(bool set, uint32_t number, uint32_t *value)
 	return true;
 }
 
+#if HIBERNATION
+/* ml_arm_sleep(), once the image is written: the first core alone, nothing else runs */
+static int
+haltAfterImage(unsigned int type)
+{
+	return type == kPEHaltCPU ? (int)bcm2712_psci_system_off() : -1;
+}
+#endif /* HIBERNATION */
+
 bool
 BCM2712PlatformExpert::start(IOService *provider)
 {
@@ -288,7 +322,7 @@ BCM2712PlatformExpert::start(IOService *provider)
 		OSSafeReleaseNULL(firmware);
 	}
 
-	check_picture_memory();
+	const bool __unused pictures = check_picture_memory();
 	bool result = super::start(provider);
 	if (result) {
 		bcm2712_entropy_start();
@@ -323,6 +357,15 @@ BCM2712PlatformExpert::start(IOService *provider)
 		}
 		/* IOKitInitializeTime() waits up to 30 s for the IORTC resource. */
 		publishResource("IORTC", this);
+		takeAlarms();
+#if HIBERNATION
+		PE_halt_restart = haltAfterImage;
+		/* powerd then takes and gives the settings of "pmset hibernatemode" */
+		/* Neither memory below the kernel nor that of the pictures is in an image */
+		if (gIOHibernateAllowed && gLowPhysSize == 0 && !pictures) {
+			getPMRootDomain()->publishFeature(kIOHibernateFeatureKey);
+		}
+#endif /* HIBERNATION */
 	}
 	return result;
 }
@@ -340,6 +383,119 @@ BCM2712PlatformExpert::setGMTTimeOfDay(long secs)
 	if (_clock) {
 		uint32_t now = (uint32_t)secs;
 		clockRegister(true, 0, &now);
+	}
+}
+
+/*
+ * The alarms of macOS. IOPMrootDomain keeps them, but passes them on only if a driver has asked for them.
+ */
+static const char * const kAlarms[3] = {
+	kIOPMSettingAutoWakeCalendarKey, kIOPMSettingMaintenanceWakeCalendarKey, kIOPMSettingSleepServiceWakeCalendarKey,
+};
+
+IOReturn
+BCM2712PlatformExpert::alarmChanged(OSObject *target, const OSSymbol *setting, OSObject *value, __unused uintptr_t refcon)
+{
+	BCM2712PlatformExpert *self = OSDynamicCast(BCM2712PlatformExpert, target);
+	OSNumber *seconds = OSDynamicCast(OSNumber, value);
+
+	if (self != nullptr && seconds != nullptr && setting->isEqualTo(kIOPMSettingDebugWakeRelativeKey)) {
+		self->_wakeAfter = seconds->unsigned32BitValue();
+	}
+	for (unsigned int i = 0; self != nullptr && i < 3; i++) {
+		if (setting->isEqualTo(kAlarms[i])) {
+			OSBitOrAtomic(1U << i, &self->_newAlarms);
+		}
+	}
+	return kIOReturnSuccess;                /* the others are read in sleepKernel() */
+}
+
+void
+BCM2712PlatformExpert::takeAlarms(void)
+{
+	const OSSymbol *settings[5] = { };
+
+	for (unsigned int i = 0; i < 3; i++) {
+		settings[i] = OSSymbol::withCString(kAlarms[i]);
+	}
+	settings[3] = OSSymbol::withCString(kIOPMSettingDebugWakeRelativeKey);
+	IOReturn result = getPMRootDomain()->registerPMSettingController(settings, alarmChanged, this, 0, &_alarmHandle);
+	if (result != kIOReturnSuccess) {
+		IOLog("BCM2712: no alarm wakes the machine from sleep (0x%x)\n", result);
+	}
+	for (unsigned int i = 0; i < 4; i++) {
+		OSSafeReleaseNULL(settings[i]);
+	}
+}
+
+void
+BCM2712PlatformExpert::sleepKernel(void)
+{
+	clock_sec_t now;
+	clock_usec_t microseconds;
+	int64_t first = _wakeAfter != 0 ? _wakeAfter : INT64_MAX;
+	uint64_t ticks = 0;
+
+	clock_get_calendar_microtime(&now, &microseconds);
+	for (unsigned int i = 0; i < 3; i++) {
+		const OSSymbol *name = OSSymbol::withCString(kAlarms[i]);
+		OSObject *value = getPMRootDomain()->copyPMSetting(const_cast<OSSymbol *>(name));
+		OSData *data = OSDynamicCast(OSData, value);
+		if (data != nullptr && data->getLength() >= sizeof(IOPMCalendarStruct)) {
+			const IOPMCalendarStruct *date = (const IOPMCalendarStruct *)data->getBytesNoCopy();
+			/*
+			 * A date of zeros is none. One that has passed on the way down wakes at once, but only if it was set
+			 * for this sleep: nobody takes an old one back, and it may have passed while the machine was awake.
+			 */
+			const int64_t in = date->month != 0 ? (int64_t)IOPMConvertCalendarToSeconds(date) - (int64_t)now : INT64_MIN;
+			if (in > 0 || (in > -60 && (_newAlarms & 1U << i) != 0)) {
+				first = MIN(first, MAX(in, 1));
+			}
+		}
+		OSSafeReleaseNULL(value);
+		name->release();
+	}
+	_wakeAfter = 0;
+	if (first != INT64_MAX) {
+		clock_interval_to_absolutetime_interval((uint32_t)MIN(first, UINT32_MAX), NSEC_PER_SEC, &ticks);
+		ticks += mach_continuous_time();
+	}
+	bcm2712_sleep_set_alarm(ticks);
+
+	super::sleepKernel();
+	_newAlarms = 0;
+
+#if HIBERNATION
+	if (gIOHibernateState == kIOHibernateStateWakingFromHibernate) {
+		/* The firmware has started anew, and owes no answer to a question from before */
+		if (_mailLock != nullptr) {
+			IOLockLock(_mailLock);
+			_mailOwed = false;
+			IOLockUnlock(_mailLock);
+		}
+		/* The counter stood still, the board's clock did not. IOPMrootDomain sets the calendar right after this. */
+		uint32_t seconds = 0;
+		if (_clock && clockRegister(false, 0, &seconds) && (long)seconds > _bootTime + uptime_seconds()) {
+			clock_interval_to_absolutetime_interval((uint32_t)((long)seconds - _bootTime - uptime_seconds()), NSEC_PER_SEC, &ticks);
+			hwclock_conttime_offset += ticks;
+		}
+		IOLog("BCM2712: back from hibernation\n");
+		return;
+	}
+#endif /* HIBERNATION */
+	const char *who;
+	const uint32_t by = bcm2712_sleep_ended_by(&who);
+	if (by == BCM2712_WOKEN_BY_ALARM && who == nullptr) {
+		IOLog("BCM2712: woken by the alarm\n");
+		getPMRootDomain()->claimSystemWakeEvent(this, kIOPMWakeEventSource, "rtc", nullptr);
+	} else if (who != nullptr) {
+		IOLog("BCM2712: woken by %s\n", who);
+		getPMRootDomain()->claimSystemWakeEvent(this, kIOPMWakeEventSource, who, nullptr);
+		if (by == BCM2712_WOKEN_BY_PERSON) {
+			getPMRootDomain()->requestUserActive(this, who);        /* else only a dark wake, and soon asleep again */
+		}
+	} else {
+		IOLog("BCM2712: woken by interrupt %u\n", by);
 	}
 }
 

@@ -23,6 +23,9 @@
 // limitations under the License.
 //
 // @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+// Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md.
+
+#include <pexpert/arm64/board_config.h>
 
 #include <kern/assert.h>
 #include <kern/debug.h>
@@ -36,6 +39,8 @@
 #include <arm/machine_routines.h>
 #include <kern/cpc_private.h>
 #include <machine/machine_cpc.h>
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 #if defined(__BUILDING_XNU_LIB_UNITTEST__)
 // CPC cannot program the CPMU's privileged MSRs from user space.
@@ -76,6 +81,8 @@ struct cpc_percpu_diags PERCPU_DATA(_cpc_percpu_diags);
 #define PMCR0_LOG() do { } while (false)
 
 #endif // !(DEVELOPMENT || DEBUG)
+
+#endif // !HAS_ARM_PMUV3
 
 #pragma mark - Counters
 
@@ -124,6 +131,8 @@ cpc_hw_unit_count(cpc_hw_t hw)
 		panic("%s: unknown HW %d", __func__, hw);
 	}
 }
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 #if MACH_ASSERT
 static void
@@ -178,6 +187,8 @@ cpc_counter_set_value(cpc_counter_t counter, cpc_slot_t slot, uint64_t value)
 	}
 }
 
+#endif // !HAS_ARM_PMUV3
+
 void
 cpc_counters_resync(cpc_hw_t __assert_only hw,
     unsigned int __unused unit_id,
@@ -188,6 +199,8 @@ cpc_counters_resync(cpc_hw_t __assert_only hw,
 		cpc_counter_set_value(&counters[i], i, counters[i].cctr_prev_value);
 	}
 }
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 uint64_t
 cpc_cpmu_counter_update(cpc_counter_t counter, cpc_slot_t slot)
@@ -281,12 +294,16 @@ cpc_instrs(void)
 	return counters[1].cctr_sum;
 }
 
+#endif // !HAS_ARM_PMUV3
+
 struct cpc_cycles_instrs
 cpc_cycles_instrs(void)
 {
 	__builtin_arm_isb(ISB_SY);
 	return cpc_cycles_instrs_spec();
 }
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 struct cpc_cycles_instrs
 cpc_cycles_instrs_spec(void)
@@ -301,6 +318,8 @@ cpc_cycles_instrs_spec(void)
 		       .instrs = counters[1].cctr_sum,
 	};
 }
+
+#endif // !HAS_ARM_PMUV3
 
 struct cpc_cycles_instrs
 cpc_cycles_instrs_raw_approx(void)
@@ -325,6 +344,8 @@ cpc_hw_pmi_count(cpc_hw_t __assert_only hw)
 	}
 	return npmis;
 }
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 #pragma mark - Calls
 
@@ -742,6 +763,8 @@ _cpc_event_flags_pmcr1(cpc_event_flags_t flags, cpc_slot_t slot)
 	}
 }
 
+#endif // !HAS_ARM_PMUV3
+
 static void
 _cpc_cpmu_broadcast_trampoline(void *arg)
 {
@@ -760,6 +783,8 @@ cpc_hw_broadcast(
 	cpu_broadcast_xcall_simple(include_self,
 	    _cpc_cpmu_broadcast_trampoline, block);
 }
+
+#if !HAS_ARM_PMUV3 // else cpc_pmuv3.c
 
 __result_use_check bool
 cpc_machine_regs_event_select(
@@ -1111,3 +1136,5 @@ cpc_hw_read_regs(cpc_hw_t __assert_only hw,
 }
 
 #endif // DEVELOPMENT || DEBUG
+
+#endif // !HAS_ARM_PMUV3

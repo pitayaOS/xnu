@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 /*	$KAME: keysock.c,v 1.13 2000/03/25 07:24:13 sumikawa Exp $	*/
 
@@ -84,6 +85,7 @@
 #include <netkey/keysock.h>
 #include <netkey/keysock_private.h>
 #include <netkey/key_debug.h>
+#include <netinet6/ipsec.h>
 #include <net/sockaddr_utils.h>
 
 extern lck_mtx_t raw_mtx;
@@ -392,6 +394,9 @@ key_attach(struct socket *so, int proto, struct proc *p)
 
 	if (sotorawcb(so) != 0) {
 		return EISCONN; /* XXX panic? */
+	}
+	if (!ipsec_allowed) {
+		return EPROTONOSUPPORT;
 	}
 
 	kp = kalloc_type(struct keycb, Z_WAITOK_ZERO_NOFAIL);

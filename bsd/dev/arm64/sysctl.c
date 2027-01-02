@@ -87,6 +87,11 @@ SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_wired, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_cache_wired, "changed pages that were wired, so that such a read could not drop them");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_left, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_cache_left, "patches that could not be put back after such a read");
+extern uint64_t arm64e_cache_pages, arm64e_parts_read, arm64e_parts_ns, arm64e_parts_most_ns;
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_cache_pages, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_cache_pages, "pages of the shared cache with a replaced word, each once");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_parts_read, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_parts_read, "times a library's sections were read");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_parts_ns, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_parts_ns, "nanoseconds for that, in all");
+SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_parts_most_ns, CTLFLAG_RD | CTLFLAG_LOCKED, &arm64e_parts_most_ns, "nanoseconds of the longest one");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_stale, CTLFLAG_RD | CTLFLAG_LOCKED,
     &arm64e_stale, "times a thread stopped at an instruction that was replaced already");
 SYSCTL_QUAD(_machdep, OID_AUTO, arm64e_in_rows, CTLFLAG_RD | CTLFLAG_LOCKED,

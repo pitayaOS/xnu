@@ -25,10 +25,39 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #include <arm64/pac_asm.h>
 #include <pexpert/arm64/board_config.h>
 #include "assym.s"
+
+#if KERNEL_EL2_SUPPORT
+/*
+ * Entered at EL2, a core makes it the kernel's level: from here on the names of EL1's registers mean EL2's (see
+ * proc_reg.h), and exceptions of user space come to EL2. The kernel then goes on as at EL1. Entered at EL1, nothing
+ * happens. Every core does this before it touches any other register.
+ */
+.macro BECOME_HOST_AT_EL2 tmp
+	mrs		\tmp, CurrentEL
+	cmp		\tmp, #PSR64_MODE_EL2
+	b.ne	Lentered_at_el1_\@
+	MOV64	\tmp, HCR_EL2_HOST
+	msr		HCR_EL2, \tmp
+	isb		sy
+	msr		VTTBR_EL2, xzr
+	msr		HSTR_EL2, xzr
+	msr		CNTVOFF_EL2, xzr
+	msr		CNTHCTL_EL2, xzr							// CNTKCTL_EL1 from now on
+	msr		CNTHP_CTL_EL2, xzr
+	msr		S3_4_C14_C3_1, xzr							// CNTHV_CTL_EL2
+	msr		S3_5_C14_C2_1, xzr							// CNTP_CTL_EL02, the timers of EL1 itself
+	msr		S3_5_C14_C3_1, xzr							// CNTV_CTL_EL02
+	MOV64	\tmp, SCTLR_EL1_MMU_OFF						// As a boot loader leaves it for a kernel at EL1
+	msr		SCTLR_EL1, \tmp
+	isb		sy
+Lentered_at_el1_\@:
+.endmacro
+#endif /* KERNEL_EL2_SUPPORT */
 
 
 #if XNU_MONITOR

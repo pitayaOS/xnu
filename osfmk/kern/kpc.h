@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #ifndef KERN_KPC_H
 #define KERN_KPC_H
@@ -105,6 +106,7 @@ typedef uint64_t kpc_config_t;
 #define KPC_PMU_ARM_APPLE (2)
 #define KPC_PMU_INTEL_V2  (3)
 #define KPC_PMU_ARM_V2    (4)
+#define KPC_PMU_ARM_V3    (5)
 
 /*
  * Whether the request for counter values through sysctl should collect

@@ -110,6 +110,10 @@ firmwareCallAllowed(uint32_t tag, const uint32_t *words, uint32_t count, bool wr
 		return count == 5;
 	case 0x00038099:                                        /* 1: commit this half or the other; 2: tryboot off or on */
 		return count == 2 && (words[0] == 1 || words[0] == 2) && words[1] <= 1;
+	case 0x00030064:                                        /* flags for the next start */
+		return count == 1;
+	case 0x00038064:                                        /* bit 0, tryboot: it reads tryboot.txt, once */
+		return count == 1 && words[0] <= 1;
 	case 0x00010002:                                        /* the board's revision */
 		return count == 1;
 	case 0x00030002:

@@ -103,7 +103,7 @@ MARK_AS_HIBERNATE_DATA bool uart_hibernation = false;
  * and no data has yet been received.
  * Originaly meant to be a per-pe_serial_functions variable,
  * but the data protection on the structs prevents it. */
-static bool serial_do_transmit = 1;
+MARK_AS_HIBERNATE_DATA static bool serial_do_transmit = 1;
 
 /**
  * Used to track if all IRQs have been initialized. Each bit of this variable
@@ -191,16 +191,16 @@ serial_poll(void)
  * doesn't support either UART serial or dock-channels, then hibernation will
  * gracefully fall back to the serial method that is supported.
  */
-#if HIBERNATION || defined(APPLE_UART)
+#if (HIBERNATION && !defined(PL011_UART)) || defined(APPLE_UART)
 MARK_AS_HIBERNATE_DATA static volatile apple_uart_registers_t *apple_uart_registers = 0;
-#endif /* HIBERNATION || defined(APPLE_UART) */
+#endif /* (HIBERNATION && !defined(PL011_UART)) || defined(APPLE_UART) */
 
-#if HIBERNATION || defined(DOCKCHANNEL_UART)
+#if (HIBERNATION && !defined(PL011_UART)) || defined(DOCKCHANNEL_UART)
 MARK_AS_HIBERNATE_DATA static vm_offset_t dockchannel_uart_base = 0;
-#endif /* HIBERNATION || defined(DOCKCHANNEL_UART) */
+#endif /* (HIBERNATION && !defined(PL011_UART)) || defined(DOCKCHANNEL_UART) */
 
 #ifdef PL011_UART
-static volatile pl011_registers_t *pl011_registers = NULL;
+MARK_AS_HIBERNATE_DATA static volatile pl011_registers_t *pl011_registers = NULL;
 #if DEVELOPMENT || DEBUG
 /* For code that cannot call anything; hv_switch.s. */
 vm_offset_t pl011_uart_address(void);
@@ -661,14 +661,14 @@ static struct pe_serial_functions dockchannel_serial_functions =
 
 #ifdef PL011_UART
 
-static unsigned int
+MARK_AS_HIBERNATE_TEXT static unsigned int
 pl011_uart_transmit_ready(void)
 {
 	const uartfr_t uartfr = { .raw = pl011_registers->uartfr.raw };
 	return uartfr.txff != 1;
 }
 
-static void
+MARK_AS_HIBERNATE_TEXT static void
 pl011_uart_transmit_data(uint8_t c)
 {
 	uartdr_t uartdr = { .data = c };
@@ -791,7 +791,11 @@ pl011_uart_init(void)
 	pl011_registers->uartcr.raw = uartcr.raw;
 }
 
+#if HIBERNATION
+MARK_AS_HIBERNATE_DATA_CONST_LATE static struct pe_serial_functions pl011_uart_serial_functions =
+#else /* HIBERNATION */
 SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) pl011_uart_serial_functions =
+#endif /* HIBERNATION */
 {
 	.init = pl011_uart_init,
 	.transmit_ready = pl011_uart_transmit_ready,
@@ -875,6 +879,9 @@ serial_hibernation_init(void)
 #if defined(DOCKCHANNEL_UART)
 	dockchannel_uart_base = gHibernateGlobals.dockChannelRegPhysBase;
 #endif /* defined(DOCKCHANNEL_UART) */
+#if defined(PL011_UART)
+	pl011_registers = (pl011_registers_t *)gHibernateGlobals.hibUartRegPhysBase;
+#endif /* defined(PL011_UART) */
 }
 
 /**
@@ -892,6 +899,9 @@ serial_hibernation_cleanup(void)
 #if defined(DOCKCHANNEL_UART)
 	dockchannel_uart_base = gHibernateGlobals.dockChannelRegVirtBase;
 #endif /* defined(DOCKCHANNEL_UART) */
+#if defined(PL011_UART)
+	pl011_registers = (pl011_registers_t *)gHibernateGlobals.hibUartRegVirtBase;
+#endif /* defined(PL011_UART) */
 }
 #endif /* HIBERNATION */
 
@@ -1055,15 +1065,25 @@ serial_init(void)
 
 #if HIBERNATION
 	/* hibernation needs to know the UART register addresses since it can't directly use this serial driver */
+#if defined(DOCKCHANNEL_UART)
 	if (dockchannel_uart_base) {
 		gHibernateGlobals.dockChannelRegPhysBase = ml_vtophys(dockchannel_uart_base);
 		gHibernateGlobals.dockChannelRegVirtBase = dockchannel_uart_base;
 		gHibernateGlobals.dockChannelWstatMask = dock_wstat_mask;
 	}
+#endif /* defined(DOCKCHANNEL_UART) */
+#if defined(PL011_UART)
+	if (pl011_registers) {
+		gHibernateGlobals.hibUartRegPhysBase = ml_vtophys((vm_offset_t)pl011_registers);
+		gHibernateGlobals.hibUartRegVirtBase = (vm_offset_t)pl011_registers;
+	}
+#endif /* defined(PL011_UART) */
+#if defined(APPLE_UART)
 	if (apple_uart_registers) {
 		gHibernateGlobals.hibUartRegPhysBase = ml_vtophys((vm_offset_t)apple_uart_registers);
 		gHibernateGlobals.hibUartRegVirtBase = (vm_offset_t)apple_uart_registers;
 	}
+#endif /* defined(APPLE_UART) */
 #endif /* HIBERNATION */
 
 	/* Complete. */
@@ -1198,7 +1218,7 @@ uart_putc_options(char c, bool poll)
  *
  * @param c The character to output.
  */
-void
+MARK_AS_HIBERNATE_TEXT void
 uart_putc(char c)
 {
 	uart_putc_options(c, true);

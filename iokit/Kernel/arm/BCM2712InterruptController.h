@@ -49,6 +49,7 @@ class BCM2712InterruptController : public IOInterruptController
 	IOReturn change(IOService *, int, bool);
 	static bool dispatch(void *, uint32_t);
 	bool dispatchInterrupt(uint32_t);
+	void restart(void);
 
 public:
 	bool start(IOService *) APPLE_KEXT_OVERRIDE;
@@ -60,6 +61,7 @@ public:
 	IOReturn disableInterrupt(IOService *, int) APPLE_KEXT_OVERRIDE;
 	IOReturn causeInterrupt(IOService *, int) APPLE_KEXT_OVERRIDE;
 	IOReturn setPending(IOService *, int, bool);
+	IOReturn callPlatformFunction(const OSSymbol *, bool, void *, void *, void *, void *) APPLE_KEXT_OVERRIDE;
 };
 
 #endif

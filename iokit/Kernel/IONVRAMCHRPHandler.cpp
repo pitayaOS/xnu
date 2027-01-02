@@ -964,6 +964,8 @@ IONVRAMCHRPHandler::sync(void)
 	NVRAMLOCK(_controllerLock);
 
 	if (_reload) {
+		// after hibernation, also on a machine without a controller
+		require_action(_nvramController != nullptr, exit, (ret = kIOReturnNotReady, DEBUG_ERROR("No _nvramController\n")));
 		ret = reloadInternal();
 		require_noerr_action(ret, exit, DEBUG_ERROR("Reload failed, ret=%#x", ret));
 

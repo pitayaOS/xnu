@@ -30,9 +30,11 @@
 #if CONFIG_KEC_FIPS
 #error "BearSSL and the corecrypto KEC are mutually exclusive providers"
 #endif
-#if CRYPTO
-#error "BearSSL currently provides digests and randomness, not the full CRYPTO KPI"
-#endif
+/*
+ * With CRYPTO (IPSEC needs it) the digests and random numbers still come from here, so that they are there before any
+ * kernel extension. AES, GCM and ChaCha20-Poly1305 come from corecrypto.kext, which registers them (register_crypto.c)
+ * before BSD starts.
+ */
 #if !defined(CRYPTO_SHA2)
 #error "The BearSSL provider requires CRYPTO_SHA2"
 #endif

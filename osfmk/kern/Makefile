@@ -145,6 +145,8 @@ XNU_ONLY_EXPORTS = \
 	cpc.h \
 	cpc_private.h \
 	gpu_page.h \
+	safari_gpu.h \
+	text_unlock.h \
 	host_statistics.h \
 	iotrace.h \
 	ipc_kobject.h \

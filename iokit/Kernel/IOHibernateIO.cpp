@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 /*
  *
@@ -172,9 +173,15 @@
 #include <kern/debug.h>
 #include "IOKitKernelInternal.h"
 #include <pexpert/device_tree.h>
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>
+#endif
 
 #include <machine/pal_routines.h>
 #include <machine/pal_hibernate.h>
+#if defined(__arm64__)
+#include <vm/WKdm_new.h>
+#endif /* defined(__arm64__) */
 #if defined(__i386__) || defined(__x86_64__)
 #include <i386/tsc.h>
 #include <i386/cpuid.h>
@@ -187,6 +194,10 @@
 
 extern "C" addr64_t             kvtophys(vm_offset_t va);
 extern "C" vm_offset_t          phystokv(addr64_t phys);
+#if defined(__arm64__)
+extern "C" vm_offset_t          segHIBDATAB, sectHIBDATACONSTB;   // arm_vm_init.c
+extern "C" unsigned long        segSizeHIBDATA, sectSizeHIBDATACONST;
+#endif /* defined(__arm64__) */
 extern "C" ppnum_t              pmap_find_phys(pmap_t pmap, addr64_t va);
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
@@ -226,6 +237,22 @@ static IODTNVRAM *              gIOOptionsEntry;
 static IORegistryEntry *        gIOChosenEntry;
 
 static const OSSymbol *         gIOHibernateBootImageKey;
+/* hibernation=0: never, whoever asks for it and with whichever file */
+#if PLATFORM_HIBERNATES_ONLY_ON_REQUEST
+TUNABLE(bool, gIOHibernateAllowed, "hibernation", false);
+#else
+TUNABLE(bool, gIOHibernateAllowed, "hibernation", true);
+#endif
+
+static int
+sysctl_hibernation_allowed SYSCTL_HANDLER_ARGS
+{
+	return sysctl_io_number(req, gIOHibernateAllowed, sizeof(int), NULL, NULL);
+}
+
+static SYSCTL_PROC(_kern, OID_AUTO, hibernation_allowed, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
+    NULL, 0, sysctl_hibernation_allowed, "I", "macOS may hibernate in this start");
+
 static const OSSymbol *         gIOHibernateBootSignatureKey;
 static const OSSymbol *         gIOBridgeBootSessionUUIDKey;
 
@@ -534,6 +561,9 @@ IOHibernateSystemSleep(void)
 		obj->release();
 	}
 
+	if (!gIOHibernateAllowed) {
+		gIOHibernateMode = 0;
+	}
 	if (!gIOHibernateMode || !gIOHibernateFilename[0]) {
 		return kIOReturnUnsupported;
 	}
@@ -734,6 +764,11 @@ IOHibernateSystemSleep(void)
 		}
 #endif /* defined(__i386__) || defined(__x86_64__) */
 
+#if PLATFORM_HIBERNATES_UNENCRYPTED
+		// nobody could hand the key to the boot loader
+		encryptedswap = false;
+		gIOHibernateMode &= ~kIOHibernateModeEncrypt;
+#endif /* PLATFORM_HIBERNATES_UNENCRYPTED */
 		if (encryptedswap || vars->volumeCryptKeySize) {
 			gIOHibernateMode ^= kIOHibernateModeEncrypt;
 		}
@@ -758,6 +793,17 @@ IOHibernateSystemSleep(void)
 
 		IOSetBootImageNVRAM(nvramData);
 		OSSafeReleaseNULL(nvramData);
+
+#if PLATFORM_CAN_ABORT_HIBERNATION
+		// The booter finds the image by this setting. If it cannot be saved, sleep, and lose nothing. Here and not in
+		// IOHibernateSystemHasSlept(), as the settings may lie on a drive that sleeps by then.
+		if (!gIOOptionsEntry || (kIOReturnSuccess != gIOOptionsEntry->sync())) {
+			HIBLOG("hibernate: boot-image not saved, will sleep instead\n");
+			IOSetBootImageNVRAM(NULL);
+			err = kIOReturnNotReady;
+			break;
+		}
+#endif /* PLATFORM_CAN_ABORT_HIBERNATION */
 
 #if defined(__i386__) || defined(__x86_64__)
 		{
@@ -1219,7 +1265,7 @@ IOHibernateSystemHasSlept(void)
 	if (gIOOptionsEntry) {
 #if __x86_64__
 		gIOOptionsEntry->sync();
-#else
+#elif !PLATFORM_CAN_ABORT_HIBERNATION
 		if (gIOHibernateMode) {
 			gIOOptionsEntry->sync();
 		}
@@ -1685,6 +1731,18 @@ IOHibernatePolledFileWrite(IOHibernateVars * vars,
 	return err;
 }
 
+#if defined(__arm64__)
+// Out of the drive's cache. A driver that cannot do that is not an error here: then it has to do it in close(kIOPolledBeforeSleepState).
+static IOReturn
+IOHibernatePolledFileFlush(IOHibernateVars * vars)
+{
+	IOReturn err = IOPolledFileFlush(vars->fileVars);
+
+	HIBLOG("hibernate: the drive's cache: %s (0x%x)\n", kIOReturnSuccess == err ? "emptied" : "NOT EMPTIED", err);
+	return kIOReturnUnsupported == err ? kIOReturnSuccess : err;
+}
+#endif /* defined(__arm64__) */
+
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 extern "C" uint32_t
@@ -1874,6 +1932,39 @@ hibernate_write_image(void)
 			}
 		}
 
+#if defined(__arm64__)
+		// The segments that the boot loader puts back itself. pal_hib_resume_tramp() wants them in the order of their addresses.
+		IOHibernateHibSegInfo * segInfo = &header->hibSegInfo;
+		const struct { vm_offset_t start; vm_size_t size; uint32_t protection; } hibSegments[] = {
+			{ sectHIBDATACONSTB, sectSizeHIBDATACONST, VM_PROT_READ },
+			{ sectHIBTEXTB, sectSizeHIBTEXT, VM_PROT_READ | VM_PROT_EXECUTE },
+			{ segHIBDATAB, segSizeHIBDATA, VM_PROT_READ | VM_PROT_WRITE },
+		};
+		static_assert(sizeof(hibSegments) / sizeof(hibSegments[0]) <= NUM_HIBSEGINFO_SEGMENTS);
+		bzero(segInfo, sizeof(*segInfo));
+		for (count = 0; count < sizeof(hibSegments) / sizeof(hibSegments[0]); count++) {
+			const vm_offset_t first = trunc_page(hibSegments[count].start);
+			if ((count > 0) && (atop_64(kvtophys(first)) < segInfo->segments[count - 1].physPage + segInfo->segments[count - 1].pageCount)) {
+				panic("malformed kernel layout");
+			}
+			segInfo->segments[count].physPage   = atop_64_ppnum(kvtophys(first));
+			segInfo->segments[count].pageCount  = atop_64_ppnum(round_page(hibSegments[count].start + hibSegments[count].size) - first);
+			segInfo->segments[count].protection = hibSegments[count].protection;
+			header->restore1PageCount += segInfo->segments[count].pageCount;
+		}
+		hibernateBase = trunc_page(sectHIBTEXTB);
+		vm_offset_t stackPage, stackPageCount;
+		pal_hib_get_stack_pages(&stackPage, &stackPageCount);
+		uintptr_t entrypoint = ((uintptr_t) &hibernate_machine_entrypoint) - hibernateBase;
+		uintptr_t stack      = ptoa_64(stackPage + stackPageCount) - kvtophys(hibernateBase);
+		if ((entrypoint > UINT_MAX) || (stack > UINT_MAX)) {
+			panic("malformed kernel layout");
+		}
+		header->restore1CodePhysPage = atop_64_ppnum(kvtophys(hibernateBase));
+		header->restore1CodeVirt     = hibernateBase;
+		header->restore1CodeOffset   = (uint32_t) entrypoint;
+		header->restore1StackOffset  = (uint32_t) stack;
+#else /* defined(__arm64__) */
 		hibernateBase = HIB_BASE; /* Defined in PAL headers */
 		hibernateEnd = (segHIBB + segSizeHIB);
 
@@ -1889,11 +1980,35 @@ hibernate_write_image(void)
 		header->restore1PageCount = (uint32_t) count;
 		header->restore1CodeOffset = (uint32_t) entrypoint;
 		header->restore1StackOffset = (uint32_t) stack;
+#endif /* defined(__arm64__) */
 
 		if (uuid_parse(&gIOHibernateBridgeBootSessionUUIDString[0], &header->bridgeBootSessionUUID[0])) {
 			bzero(&header->bridgeBootSessionUUID[0], sizeof(header->bridgeBootSessionUUID));
 		}
 
+#if defined(__arm64__)
+		// sum and write the segments, one after the other
+		header->segmentsFileOffset = (uint32_t) vars->fileVars->position;
+		uint32_t restore1Page = 0;
+		for (uint32_t segment = 0; segment < NUM_HIBSEGINFO_SEGMENTS; segment++) {
+			count = segInfo->segments[segment].pageCount;
+			if (!count) {
+				continue;
+			}
+			src = (uint8_t *) phystokv(ptoa_64(segInfo->segments[segment].physPage));
+			for (page = 0; page < count; page++, restore1Page++) {
+				restore1Sum += hibernate_sum_page(src + ptoa_64(page), (uint32_t) (header->restore1CodeVirt + restore1Page));
+			}
+			err = IOHibernatePolledFileWrite(vars, src, ptoa_64(count), cryptvars);
+			if (kIOReturnSuccess != err) {
+				break;
+			}
+		}
+		if (kIOReturnSuccess != err) {
+			break;
+		}
+		sum1 = restore1Sum;
+#else /* defined(__arm64__) */
 		// sum __HIB seg, with zeros for the stack
 		src = (uint8_t *) trunc_page(hibernateBase);
 		for (page = 0; page < count; page++) {
@@ -1931,6 +2046,7 @@ hibernate_write_image(void)
 				break;
 			}
 		}
+#endif /* defined(__arm64__) */
 
 #if HAS_UPSI_FAILURE_INJECTION
 		check_for_failure_injection(XNU_STAGE_HIBERNATE_ENTRY);
@@ -2087,10 +2203,12 @@ hibernate_write_image(void)
 					vars->fileVars->encryptEnd   = UINT64_MAX;
 					HIBLOG("encryptStart %qx\n", vars->fileVars->encryptStart);
 				}
-				bcopy(&cryptvars->aes_iv[0],
-				    &gIOHibernateCryptWakeContext.aes_iv[0],
-				    sizeof(cryptvars->aes_iv));
-				cryptvars = &gIOHibernateCryptWakeContext;
+				if (cryptvars) {
+					bcopy(&cryptvars->aes_iv[0],
+					    &gIOHibernateCryptWakeContext.aes_iv[0],
+					    sizeof(cryptvars->aes_iv));
+					cryptvars = &gIOHibernateCryptWakeContext;
+				}
 			}
 			for (iterDone = false, ppnum = 0; !iterDone;) {
 				if (cpuAES && (pageType == kWiredClear)) {
@@ -2155,10 +2273,17 @@ hibernate_write_image(void)
 					}
 
 					clock_get_uptime(&startTime);
+#if defined(__arm64__)
+					wkresult = WKdm_compress_16k((WK_word*) src,
+					    (WK_word*) compressed,
+					    (WK_word*) scratch,
+					    (uint32_t) (page_size - 4));
+#else /* defined(__arm64__) */
 					wkresult = WKdm_compress_new((const WK_word*) src,
 					    (WK_word*) compressed,
 					    (WK_word*) scratch,
 					    (uint32_t) (page_size - 4));
+#endif /* defined(__arm64__) */
 
 					clock_get_uptime(&endTime);
 					ADD_ABSOLUTETIME(&compTime, &endTime);
@@ -2311,6 +2436,13 @@ hibernate_write_image(void)
 		header->lastHibAbsTime  = mach_absolute_time();
 		header->lastHibContTime = mach_continuous_time();
 
+#if defined(__arm64__)
+		// The header makes the image a good one. So first all the rest has to be out of the drive's cache.
+		err = IOHibernatePolledFileFlush(vars);
+		if (kIOReturnSuccess != err) {
+			break;
+		}
+#endif /* defined(__arm64__) */
 
 		IOPolledFileSeek(vars->fileVars, 0);
 		err = IOHibernatePolledFileWrite(vars,
@@ -2329,6 +2461,12 @@ hibernate_write_image(void)
 			printf("NULL polled write (flush) failed (error %x)\n", err);
 		}
 #endif
+#if defined(__arm64__)
+		if (kIOReturnSuccess == err) {
+			// the power goes next
+			err = IOHibernatePolledFileFlush(vars);
+		}
+#endif /* defined(__arm64__) */
 	} while (false);
 
 	clock_get_uptime(&endTime);

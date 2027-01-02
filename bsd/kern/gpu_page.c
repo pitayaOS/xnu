@@ -194,8 +194,8 @@ bundles_folder(vnode_t *folder)
 }
 
 /* Nobody has put anything in before it had the flag. */
-static bool
-is_empty(vnode_t folder)
+bool
+gpu_folder_is_empty(vnode_t folder)
 {
 	uint8_t *buffer = kalloc_data(PIECE, Z_WAITOK);
 	UIO_STACKBUF(space, 1);
@@ -243,7 +243,7 @@ make_folder(vnode_t parent, const char *name)
 		vnode_t folder = nd->ni_dvp, vp = nd->ni_vp;
 
 		error = vp != NULLVP ? EEXIST : vn_authorize_mkdir(folder, &nd->ni_cnd, &va, ctx, NULL);
-		if (error == 0 && (error = vn_create(folder, &vp, nd, &va, 0, 0, NULL, ctx)) == 0 && ((error = protect(vp, VDIR)) != 0 || (error = is_empty(vp) ? 0 : EBUSY) != 0)) {
+		if (error == 0 && (error = vn_create(folder, &vp, nd, &va, 0, 0, NULL, ctx)) == 0 && ((error = protect(vp, VDIR)) != 0 || (error = gpu_folder_is_empty(vp) ? 0 : EBUSY) != 0)) {
 			vn_rmdir(folder, &vp, nd, NULL, ctx);
 		}
 		nameidone(nd);
@@ -548,6 +548,23 @@ out:
 }
 
 /*
+ * IOGraphicsForWindowServer(), but waits up to 10 s for a driver that is there and does not say yet. With the BaseSystem as
+ * root a driver that never does counts as one that says no: WindowServer would wait for Metal and end again and again, and
+ * nobody could type the password.
+ */
+int
+gpu_answer(char *plugin, size_t size)
+{
+	int answer = IOGraphicsForWindowServer(plugin, size);
+
+	for (unsigned n = 0; answer == -1 && n < 100; n++) {
+		delay_for_interval(100, NSEC_PER_MSEC);
+		answer = IOGraphicsForWindowServer(plugin, size);
+	}
+	return answer == -1 && vfs_is_basesystem(vnode_mount(rootvnode)) ? 0 : answer;
+}
+
+/*
  * From shared_region_check_np(), which dyld calls in each program before anything else. Metal looks for plug-ins once in a
  * process, so the copy has to be there before WindowServer asks for the first time. If the temporary volume or the driver is
  * not there yet, draws_with_gpu() makes the copy.
@@ -580,7 +597,7 @@ gpu_page_begin(void)
 	if (owner == process) {
 		return;
 	}
-	const int answer = IOGraphicsForWindowServer(plugin, sizeof(plugin));
+	const int answer = gpu_answer(plugin, sizeof(plugin));
 	if (answer != 1) {
 		printf("arm64e: WindowServer starts before the GPU's driver has a plug-in: %d\n", answer);
 	} else if (gpu_page_copy(plugin) == 0) {

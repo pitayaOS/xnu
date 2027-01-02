@@ -710,7 +710,7 @@ grade_binary_override(cpu_type_t __unused exectype, cpu_subtype_t __unused execs
 static bool
 fourk_fatal_mode_enabled(void)
 {
-#if DEVELOPMENT || DEBUG
+#if (DEVELOPMENT || DEBUG) && !PLATFORM_REQUIRES_4K_ENTITLEMENT
 	uint64_t val = 0;
 	static const uint64_t X86_64_COMPAT_DEV_FATAL_MODE = 0x2;
 	unsigned int len = sizeof(val);
@@ -724,7 +724,7 @@ fourk_fatal_mode_enabled(void)
 	return (val & X86_64_COMPAT_DEV_FATAL_MODE) != 0;
 #else
 	return true;
-#endif /* DEVELOPMENT || DEBUG */
+#endif /* (DEVELOPMENT || DEBUG) && !PLATFORM_REQUIRES_4K_ENTITLEMENT */
 }
 #endif /* __ARM_MIXED_PAGE_SIZE__ */
 

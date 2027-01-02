@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 /*	$FreeBSD: src/sys/netinet6/ipsec.c,v 1.3.2.7 2001/07/19 06:37:23 kris Exp $	*/
 /*	$KAME: ipsec.c,v 1.103 2001/05/24 07:14:18 sakane Exp $	*/
@@ -123,6 +124,7 @@
 #include <os/log_private.h>
 
 #include <kern/assert.h>
+#include <kern/startup.h>
 #if SKYWALK
 #include <skywalk/os_skywalk_private.h>
 #endif // SKYWALK
@@ -187,6 +189,9 @@ SYSCTL_INT(_net_inet_ipsec, IPSECCTL_DEBUG,
     debug, CTLFLAG_RW | CTLFLAG_LOCKED, &ipsec_debug, 0, "");
 SYSCTL_INT(_net_inet_ipsec, IPSECCTL_ESP_RANDPAD,
     esp_randpad, CTLFLAG_RW | CTLFLAG_LOCKED, &ip4_esp_randpad, 0, "");
+
+/* ipsec=0: nobody can set up keys, policies or interfaces, as in a kernel without IPSEC */
+TUNABLE(bool, ipsec_allowed, "ipsec", true);
 
 /* for performance, we bypass ipsec until a security policy is set */
 int ipsec_bypass = 1;
@@ -5617,5 +5622,7 @@ ipsec_fill_ip_sockaddr_4_6(union sockaddr_in_4_6 *sin46,
 void
 ipsec_init(void)
 {
-	ipsec_register_control();
+	if (ipsec_allowed) {
+		ipsec_register_control();
+	}
 }

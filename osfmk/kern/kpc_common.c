@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
@@ -383,12 +384,12 @@ _validate_kpc_config(uint32_t classes, kpc_config_t *configs)
 		return EINVAL;
 	}
 
-#if __x86_64__
+#if __x86_64__ || HAS_ARM_PMUV3
 	if ((classes & KPC_CLASS_RAWPMU_MASK)) {
 		printf("kpc: kpc_set_config: power is unsupported\n");
 		return ENOTSUP;
 	}
-#endif /* __x86_64__ */
+#endif /* __x86_64__ || HAS_ARM_PMUV3 */
 
 	/*
 	 * Find any disallowed events to return an error here instead of set-running
@@ -440,7 +441,7 @@ _kpc_set_config_internal(uint32_t classes, kpc_config_t *configs)
 			event_index += 1;
 		}
 
-#if __arm64__
+#if __arm64__ && !HAS_ARM_PMUV3
 		if (classes & KPC_CLASS_RAWPMU_MASK) {
 			for (unsigned int i = 0; i < RAWPMU_CONFIG_COUNT; i++) {
 				struct cpc_event_select *select = &g_kpc.event_selects[event_index];
@@ -451,7 +452,7 @@ _kpc_set_config_internal(uint32_t classes, kpc_config_t *configs)
 				event_index += 1;
 			}
 		}
-#endif /* __arm64__ */
+#endif /* __arm64__ && !HAS_ARM_PMUV3 */
 
 		g_kpc.event_count = event_index;
 	});
@@ -773,6 +774,12 @@ _kpc_set_running_internal(uint32_t classes)
 	if (classes & KPC_CLASS_POWER_MASK) {
 		cfg_classes |= KPC_CLASS_CONFIGURABLE_MASK;
 	}
+
+#if HAS_ARM_PMUV3
+	if (classes != 0) {
+		cpc_pmuv3_count();
+	}
+#endif /* HAS_ARM_PMUV3 */
 
 	lck_mtx_lock(&kpc_config_lock);
 	bool const enabling_configurable = cfg_classes & KPC_CLASS_CONFIGURABLE_MASK;

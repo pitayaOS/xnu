@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #include <arm/cpu_data_internal.h>
 #include <arm/cpu_internal.h>
@@ -227,17 +228,58 @@ kpc_get_configurable_config(kpc_config_t *configv, uint64_t pmc_mask)
 uint32_t
 kpc_get_classes(void)
 {
+#if HAS_ARM_PMUV3
+	return KPC_CLASS_FIXED_MASK | KPC_CLASS_CONFIGURABLE_MASK;
+#else /* HAS_ARM_PMUV3 */
 	return KPC_CLASS_FIXED_MASK | KPC_CLASS_CONFIGURABLE_MASK |
 	       KPC_CLASS_RAWPMU_MASK;
+#endif /* !HAS_ARM_PMUV3 */
 }
 
 int
 kpc_get_pmu_version(void)
 {
+#if HAS_ARM_PMUV3
+	return KPC_PMU_ARM_V3;
+#else /* HAS_ARM_PMUV3 */
 	return KPC_PMU_ARM_APPLE;
+#endif /* !HAS_ARM_PMUV3 */
 }
 
 #pragma mark - Direct CPMU Access
+
+#if HAS_ARM_PMUV3
+
+uint32_t
+kpc_rawpmu_config_count(void)
+{
+	return 0;
+}
+
+int
+kpc_get_rawpmu_config(kpc_config_t *configv __unused)
+{
+	return 0;
+}
+
+static uint64_t
+_kpc_read_pmesr(uint32_t counter)
+{
+	const uint32_t type = cpc_pmuv3_event_type(counter);
+	kpc_config_t config = type & UINT16_MAX;
+
+	if (config != 0) {
+		if ((type & (1U << 30)) == 0) {
+			config |= CFGWORD_EL0A32EN_MASK | CFGWORD_EL0A64EN_MASK;
+		}
+		if ((type & (1U << 31)) == 0) {
+			config |= CFGWORD_EL1EN_MASK;
+		}
+	}
+	return config;
+}
+
+#else /* HAS_ARM_PMUV3 */
 
 #define PMCR_PMC_8_9_OFFSET     (32)
 #define PMCR_PMC_8_9_SHIFT(PMC) (((PMC) - 8) + PMCR_PMC_8_9_OFFSET)
@@ -358,3 +400,5 @@ _kpc_read_pmesr(uint32_t counter)
 
 	return config;
 }
+
+#endif /* !HAS_ARM_PMUV3 */

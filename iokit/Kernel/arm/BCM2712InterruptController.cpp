@@ -30,6 +30,7 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/c++/OSData.h>
 #include <machine/machine_routines.h>
+#include <IOKit/IOHibernatePrivate.h>
 
 #define super IOInterruptController
 OSDefineMetaClassAndStructors(BCM2712InterruptController, IOInterruptController)
@@ -49,6 +50,9 @@ BCM2712InterruptController::start(IOService *provider)
 		OSSafeReleaseNULL(name);
 		return false;
 	}
+#if HIBERNATION
+	setProperty(gIOPlatformActiveActionKey->getCStringNoCopy(), 0ULL, 32);
+#endif /* HIBERNATION */
 	/* Boot timers and CPU startup already use the GIC. Do not reset it here. */
 	bcm2712_gic_set_dispatch(dispatch, this);
 	getPlatform()->registerInterruptController(const_cast<OSSymbol *>(name), this);
@@ -58,6 +62,38 @@ BCM2712InterruptController::start(IOService *provider)
 	IOLog("BCM2712GIC: registered %u INTIDs, per-CPU PPI banks\n",
 	    bcm2712_gic_intid_count());
 	return true;
+}
+
+/*
+ * After a loss of power the GIC knows nothing any more. BCM2712CPU::initCPU() has started it; this gives it the lines
+ * back. On the first core, before the others start and before any driver.
+ */
+void
+BCM2712InterruptController::restart(void)
+{
+	IOInterruptState state = IOSimpleLockLockDisableInterrupt(controllerLock);
+	for (unsigned int i = 32; i < bcm2712_gic_intid_count(); i++) {
+		if (sources[i].vector.interruptRegistered && bcm2712_gic_configure(&sources[i].spec) &&
+		    !sources[i].vector.interruptDisabledSoft) {
+			sources[i].vector.interruptDisabledHard = 0;
+			bcm2712_gic_unmask(i);
+		}
+	}
+	IOSimpleLockUnlockEnableInterrupt(controllerLock, state);
+}
+
+IOReturn
+BCM2712InterruptController::callPlatformFunction(const OSSymbol *name, bool wait, void *a, void *b, void *c, void *d)
+{
+	if (name == gIOPlatformActiveActionKey) {
+#if HIBERNATION
+		if (gIOHibernateState == kIOHibernateStateWakingFromHibernate) {
+			restart();
+		}
+#endif /* HIBERNATION */
+		return kIOReturnSuccess;
+	}
+	return super::callPlatformFunction(name, wait, a, b, c, d);
 }
 
 void

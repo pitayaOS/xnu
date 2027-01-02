@@ -19,6 +19,7 @@
 #include <sys/fcntl.h>          /* for kmopen */
 #include <sys/errno.h>
 #include <sys/proc.h>           /* for kmopen */
+#include <sys/proc_internal.h>  /* for is_muted */
 #include <sys/msgbuf.h>
 #include <sys/time.h>
 #include <dev/kmreg_com.h>
@@ -29,6 +30,8 @@ extern int      hz;
 
 extern void     console_write_char(char);
 extern void     console_write(char *, int);
+extern int      cn_mute;        /* kern.consmute, osfmk/console/serial_general.c */
+extern pid_t    cn_mute_group;  /* kern_sysctl.c */
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 extern bool     console_mirror_size(unsigned short *columns, unsigned short *rows);     /* osfmk/console/serial_console.c */
 #endif
@@ -175,12 +178,28 @@ kmread(dev_t dev, struct uio * uio, int ioflag)
 	return ret;
 }
 
+/*
+ * Whether kern.consmute keeps what this process writes off the console: from 2 on launchd's, which writes here with -v, and
+ * from 3 on that of everybody outside the process group of whoever has set it. 3 ends with that group: pgrp_del_member().
+ */
+static bool
+is_muted(void)
+{
+	const proc_t p = current_proc();
+
+	return cn_mute >= 2 && p != kernproc && (proc_getpid(p) == 1 || (cn_mute >= 3 && proc_pgrpid(p) != cn_mute_group));
+}
+
 int
 kmwrite(dev_t dev, struct uio * uio, int ioflag)
 {
 	int ret;
 	struct tty *tp = km_tty[minor(dev)];
 
+	if (__improbable(is_muted())) {
+		uio_update(uio, uio_resid(uio));        /* all of it, as if written: a short count would be tried again */
+		return 0;
+	}
 	tty_lock(tp);
 	ret = (*linesw[tp->t_line].l_write)(tp, uio, ioflag);
 	tty_unlock(tp);

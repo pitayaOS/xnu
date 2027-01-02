@@ -26,7 +26,7 @@
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  *
  */
-/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026; see CREDITS.md. */
+/* Changed for the Raspberry Pi 5 by Tanuj Ravi Rao, September 2026, and by Alex Garcia, December 2026 and January 2027; see CREDITS.md. */
 /*-
  * Copyright (c) 1999,2000,2001 Jonathan Lemon <jlemon@FreeBSD.org>
  * All rights reserved.
@@ -2026,6 +2026,7 @@ SECURITY_READ_ONLY_EARLY(static struct filterops) user_filtops = {
 #pragma mark workloop_filtops
 
 #define EPREEMPTDISABLED (-1)
+#define EOWNERHINTED     (-2)    /* NOTE_WL_HINT_OWNER: done, and no knote is wanted */
 
 static inline void
 filt_wllock(struct kqworkloop *kqwl)
@@ -2099,6 +2100,11 @@ filt_wlupdate(struct kqworkloop *kqwl, struct knote *kn,
 	uint64_t mask = kev->ext[EV_EXTIDX_WL_MASK];
 	uint64_t udata = 0;
 	struct turnstile *ts = TURNSTILE_NULL;
+
+	if (op == FILT_WLTOUCH && (kev->fflags & NOTE_WL_HINT_OWNER)) {
+		/* The thread already waits here: a wakeup would let it run out of turn. */
+		return EOWNERHINTED;
+	}
 
 	filt_wllock(kqwl);
 
@@ -2217,6 +2223,11 @@ again:
 	 * Commit ownership and QoS changes if any, possibly wake up waiters
 	 */
 
+	if ((kev->fflags & NOTE_WL_HINT_OWNER) && (cur_owner || kqr_thread(kqr))) {
+		new_owner = cur_owner;
+		goto out;
+	}
+
 	if (cur_owner == new_owner && action == KQWL_UTQ_NONE && !needs_wake) {
 		goto out;
 	}
@@ -2226,6 +2237,17 @@ again:
 	/* If already tracked as servicer, don't track as owner */
 	if (new_owner == kqr_thread(kqr)) {
 		new_owner = THREAD_NULL;
+	}
+
+	if (kqwl->kqwl_owner_is_hint &&
+	    (kev->fflags & (NOTE_WL_THREAD_REQUEST | NOTE_WL_DISCOVER_OWNER)) == NOTE_WL_THREAD_REQUEST) {
+		new_owner = THREAD_NULL;
+	}
+
+	if (cur_owner != new_owner) {
+		kqwl->kqwl_owner_is_hint = new_owner != THREAD_NULL && (kev->fflags & NOTE_WL_HINT_OWNER) != 0;
+	} else if ((kev->fflags & (NOTE_WL_DISCOVER_OWNER | NOTE_WL_HINT_OWNER)) == NOTE_WL_DISCOVER_OWNER) {
+		kqwl->kqwl_owner_is_hint = false;
 	}
 
 	if (cur_owner != new_owner) {
@@ -2345,6 +2367,9 @@ out:
 	if (extra_thread_ref) {
 		thread_deallocate_safe(extra_thread_ref);
 	}
+	if (error == 0 && (kev->fflags & NOTE_WL_HINT_OWNER)) {
+		return EOWNERHINTED;
+	}
 	return error;
 }
 
@@ -2457,6 +2482,10 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
 	uint32_t command = (kn->kn_sfflags & NOTE_WL_COMMANDS_MASK);
 	switch (command) {
 	case NOTE_WL_THREAD_REQUEST:
+		if (kn->kn_sfflags & NOTE_WL_HINT_OWNER) {
+			error = EINVAL;
+			goto out;
+		}
 		if (kn->kn_id != kqwl->kqwl_dynamicid) {
 			error = EINVAL;
 			goto out;
@@ -2489,6 +2518,11 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
 			error = EINVAL;
 			goto out;
 		}
+		if ((kn->kn_sfflags & NOTE_WL_HINT_OWNER) &&
+		    ((kn->kn_sfflags & NOTE_WL_DISCOVER_OWNER) == 0 || kn->kn_qos != 0)) {
+			error = EINVAL;
+			goto out;
+		}
 		break;
 
 	case NOTE_WL_SYNC_IPC:
@@ -2496,7 +2530,7 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
 			error = EINVAL;
 			goto out;
 		}
-		if (kn->kn_sfflags & (NOTE_WL_UPDATE_QOS | NOTE_WL_DISCOVER_OWNER)) {
+		if (kn->kn_sfflags & (NOTE_WL_UPDATE_QOS | NOTE_WL_DISCOVER_OWNER | NOTE_WL_HINT_OWNER)) {
 			error = EINVAL;
 			goto out;
 		}
@@ -2520,6 +2554,9 @@ out:
 	if (error) {
 		/* If userland wants ESTALE to be hidden, fail the attach anyway */
 		if (error == ESTALE && (kn->kn_sfflags & NOTE_WL_IGNORE_ESTALE)) {
+			error = 0;
+		}
+		if (error == EOWNERHINTED) {
 			error = 0;
 		}
 		knote_set_error(kn, error);
@@ -2681,7 +2718,7 @@ filt_wlvalidate_kev_flags(struct knote *kn, struct kevent_qos_s *kev,
 	uint32_t new_commands = kev->fflags & NOTE_WL_COMMANDS_MASK;
 	uint32_t sav_commands = kn->kn_sfflags & NOTE_WL_COMMANDS_MASK;
 
-	if ((kev->fflags & NOTE_WL_DISCOVER_OWNER) && (kev->flags & EV_DELETE)) {
+	if ((kev->fflags & (NOTE_WL_DISCOVER_OWNER | NOTE_WL_HINT_OWNER)) && (kev->flags & EV_DELETE)) {
 		return EINVAL;
 	}
 	if (kev->fflags & NOTE_WL_UPDATE_QOS) {
@@ -2763,6 +2800,9 @@ out:
 	if (error) {
 		if (error == ESTALE && (kev->fflags & NOTE_WL_IGNORE_ESTALE)) {
 			/* If userland wants ESTALE to be hidden, do not activate */
+			return result;
+		}
+		if (error == EOWNERHINTED) {
 			return result;
 		}
 		kev->flags |= EV_ERROR;
@@ -3429,6 +3469,7 @@ kqworkloop_dealloc(struct kqworkloop *kqwl, bool hash_remove)
 		}
 		thread_deallocate(cur_owner);
 		kqwl->kqwl_owner = THREAD_NULL;
+		kqwl->kqwl_owner_is_hint = false;
 	}
 
 	if (kqwl->kqwl_state & KQ_HAS_TURNSTILE) {
@@ -5673,6 +5714,7 @@ kqueue_threadreq_bind(struct proc *p, workq_threadreq_t kqr, thread_t thread,
 			 * owners and everything would basically go downhill from here.
 			 */
 			kqu.kqwl->kqwl_owner = THREAD_NULL;
+			kqu.kqwl->kqwl_owner_is_hint = false;
 			if (kqworkloop_override(kqu.kqwl)) {
 				thread_drop_kevent_override(thread);
 			}

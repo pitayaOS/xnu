@@ -546,7 +546,7 @@ IOGetBootObjectsPath(char *path_prefix)
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 /*
  * Asks the graphics drivers whether WindowServer may use the GPU. 1: yes, and `plugin` is the name of the Metal
- * plug-in. 0: no. -1: a driver is there and does not say. -2: there is none.
+ * plug-in. 0: no. -1: a driver is there and does not say; `plugin` is set if it names one. -2: there is none.
  */
 int
 IOGraphicsForWindowServer(char *plugin, size_t size)
@@ -569,6 +569,9 @@ IOGraphicsForWindowServer(char *plugin, size_t size)
 			strlcpy(plugin, string->getCStringNoCopy(), size);
 			answer = 1;
 		} else {
+			if (draws == NULL && string != NULL) {
+				strlcpy(plugin, string->getCStringNoCopy(), size);
+			}
 			answer = MAX(answer, draws == kOSBooleanFalse || hidden != NULL ? 0 : -1);
 		}
 		OSSafeReleaseNULL(draws);
@@ -619,6 +622,36 @@ IOInRecovery(void)
 }
 
 extern unsigned long gPhysBase;
+
+/*
+ * What the boot loader has put into the device tree for text_unlock.c: `text-unlock-job` in /chosen, text, up to the first zero.
+ * NULL with `wrong` if it cannot be used, without if there is none.
+ */
+char *
+IOCopyTextUnlockJob(size_t *length, const char **wrong)
+{
+	static constexpr size_t most = 16 * 1024;
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	OSObject *property = chosen ? chosen->copyProperty("text-unlock-job") : NULL;
+	OSData *data = OSDynamicCast(OSData, property);
+	char *job = NULL;
+
+	*wrong = NULL;
+	*length = data ? strnlen((const char *)data->getBytesNoCopy(), data->getLength()) : 0;
+	if (property != NULL && (*length == 0 || *length > most)) {
+		*wrong = *length == 0 ? "it is empty" : "it is larger than 16 KB";
+	} else if (property != NULL) {
+		job = (char *)kalloc_data(*length, Z_WAITOK);
+		if (job != NULL) {
+			memcpy(job, data->getBytesNoCopy(), *length);
+		} else {
+			*wrong = "there is no memory for it";
+		}
+	}
+	OSSafeReleaseNULL(property);
+	OSSafeReleaseNULL(chosen);
+	return job;
+}
 
 /*
  * What the boot loader has put into memory for gpu_page.c: `PitayaPage` in /chosen/memory-map, its address and size in 64
@@ -761,7 +794,13 @@ IOSetRecoveryBoot(bsd_bootfail_mode_t mode, uuid_t volume_uuid, boolean_t reboot
 		}
 
 		// Wait for NVRAM to be writable...
-		if (!IOServiceWaitForMatchingResource("IONVRAM", UINT64_MAX)) {
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+		/* It can be on a partition of the very drive that is missing. */
+		const uint64_t most = 10 * NSEC_PER_SEC;
+#else
+		const uint64_t most = UINT64_MAX;
+#endif
+		if (!IOServiceWaitForMatchingResource("IONVRAM", most)) {
 			IOLog("Failed to wait for IONVRAM service.\n");
 			// attempt the work anyway...
 		}

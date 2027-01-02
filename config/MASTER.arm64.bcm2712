@@ -27,9 +27,7 @@
 #
 # BCM2712 (Raspberry Pi 5).
 #
-# With config_sleep a system sleep panics in BCM2712CPU::haltCPU() or
-# quiesceCPU(). Without it the kernel stops at dark wake. Nothing can wake the
-# Pi yet.
+# config_sleep: see PLATFORM_PREPARES_FOR_SLEEP in pexpert/pexpert/arm64/BCM2712.h.
 #
 ######################################################################
 #
@@ -45,10 +43,10 @@
 #
 #  BSD_BASE =        [ mach_bsd sysv_sem sysv_msg sysv_shm psynch config_proc_uuid_policy config_personas config_pthread_static config_coredump config_imageboot config_basesystemroot ]
 #  FILESYS_BASE =    [ devfs fdesc fifo config_fse config_hfs_static fs_compression config_protect config_mnt_rootsnap config_rosv_startup config_mount_vm config_mount_prebootrecovery quota namedstreams config_triggers config_ext_resolver config_searchfs config_volfs config_appledouble nullfs config_mnt_suid config_firmlinks config_dataless_files config_union_mounts config_file_leases ]
-#  NETWORKING =      [ inet bpfilter dummynet pf pflog traffic_mgt sendfile ifnet_input_chk if_bridge bond vlan multipath mptcp necp content_filter flow_divert skywalk config_nexus_user_pipe config_nexus_kernel_pipe config_nexus_flowswitch config_nexus_netif ]
-#  IOKIT_BASE =      [ iokit iokitcpp no_kernel_hid ]
+#  NETWORKING =      [ inet bpfilter dummynet pf pflog traffic_mgt sendfile ifnet_input_chk if_bridge bond vlan multipath mptcp necp content_filter flow_divert ipsec ah_all_crypto skywalk config_nexus_user_pipe config_nexus_kernel_pipe config_nexus_flowswitch config_nexus_netif ]
+#  IOKIT_BASE =      [ iokit iokitcpp no_kernel_hid config_sleep hibernation ]
 #  LIBKERN_BASE =    [ libkerncpp config_blocks crypto_sha2 config_crypto_bearssl zlib config_img4 ]
-#  MACH_BASE =       [ mach vc_progress_white importance_inheritance config_atm config_coalitions config_iosched config_telemetry config_service_port_info config_user_notification config_voucher_deprecated mach_kdp kdp_interactive_debugging config_sysdiagnose hypervisor ]
+#  MACH_BASE =       [ mach vc_progress_white importance_inheritance config_atm config_coalitions config_iosched config_telemetry config_service_port_info config_user_notification config_voucher_deprecated mach_kdp kdp_interactive_debugging config_sysdiagnose hypervisor kperf config_cpu_counters config_pervasive_cpi ]
 #  SCHED_BASE =      [ config_sched_timeshare_core config_sched_deferred_ast ]
 #  SECURITY_BASE =   [ config_macf config_audit config_no_amfi config_csr config_csr_from_dt config_setuid second_static_trust_cache ]
 #  VM_BASE =         [ vm_pressure_events memorystatus config_deferred_reclaim encrypted_swap ]

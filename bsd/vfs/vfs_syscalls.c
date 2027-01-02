@@ -1962,7 +1962,9 @@ update:
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
 		extern bool gpu_page_awaits_mount;              /* gpu_page.c */
 		extern void gpu_page_mounted(vfs_context_t ctx, mount_t mp);
+		extern void text_unlock_mounted(mount_t mp);    /* text_unlock.c */
 		if (__improbable(gpu_page_awaits_mount)) {
+			text_unlock_mounted(mp);
 			gpu_page_mounted(ctx, mp);
 		}
 #endif

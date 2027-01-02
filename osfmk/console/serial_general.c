@@ -240,8 +240,10 @@ switch_to_old_console(int old_console)
 
 /*
  * kern.consmute: if nonzero, kernel messages go to the log only. log() (osfmk/kern/debug.c) and
- * putchar() (bsd/kern/subr_prf.c) do not pass through here and check cn_mute themselves. Writes to
- * /dev/console and panic output are always shown.
+ * putchar() (bsd/kern/subr_prf.c) do not pass through here and check cn_mute themselves. From 2 on
+ * launchd's writes to /dev/console are dropped, and from 3 on those of all but the process group
+ * that has set it, as long as that lives, see is_muted() in bsd/dev/arm/km.c. Panic output is always shown. A change of the root
+ * sets it to 0: who has set it may be gone.
  */
 int cn_mute;
 

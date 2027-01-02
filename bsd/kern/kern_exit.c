@@ -1648,6 +1648,11 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 	int error = 0;
 	bool proc_exiting = false;
 #if defined(ARM64_BOARD_CONFIG_BCM2712)
+	extern int safari_gpu;                          /* safari_gpu.c */
+	extern void safari_gpu_exit(proc_t, int, bool);
+	if (__improbable(safari_gpu == 1)) {
+		safari_gpu_exit(p, rv, exit_reason != OS_REASON_NULL && exit_reason->osr_namespace == OS_REASON_CODESIGNING);
+	}
 	extern int bcm2712_proclog;
 	if (bcm2712_proclog) {
 		printf("[exit] %d %s status 0x%x reason %d/0x%llx\n", proc_getpid(p), p->p_name, rv,

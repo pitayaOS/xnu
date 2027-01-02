@@ -26,6 +26,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 
 #define IOKIT_ENABLE_SHARED_PTR
 
@@ -321,6 +322,11 @@ VariablePermissionEntry gVariablePermissions[] = {
 	{"fm-spstatus", .p.Bits.RootRequired = 1,
 	 .p.Bits.NeverAllowedToDelete = 1},
 	{"policy-nonce-digests", .p.Bits.ResetNVRAMOnlyDelete = 1}, // Deleting this via user triggered obliterate leave J273a unable to boot
+#if defined(ARM64_BOARD_CONFIG_BCM2712)
+	/* As policy-nonce-digests: the local policy's numbers, which a Mac keeps elsewhere. Without them macOS does not start again after an erase. */
+	{"boop-storage-misc", .p.Bits.ResetNVRAMOnlyDelete = 1},
+	{"boop-storage-nonces", .p.Bits.ResetNVRAMOnlyDelete = 1},
+#endif
 	{"recoveryos-passcode-blob", .p.Bits.SystemReadHidden = 1},
 	{"security-password", .p.Bits.RootRequired = 1},
 	{"system-passcode-lock-blob", .p.Bits.SystemReadHidden = 1},

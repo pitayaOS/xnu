@@ -28,8 +28,10 @@
 #if HYPERVISOR
 #include <arm64/hv/hv_vcpu.h>
 #endif
+#include <machine/machine_cpu.h>
 #include <machine/machine_routines.h>
 #include <os/atomic_private.h>
+#include <kern/clock.h>
 #include <IOKit/IOInterrupts.h>
 #if DEVELOPMENT || DEBUG
 #include <kern/processor.h>
@@ -57,6 +59,7 @@
 #define GICC_EOIR       0x010
 #define GICC_APR        0x0d0
 #define GICC_NSAPR      0x0e0
+#define GICC_HPPIR      0x018
 
 void bcm2712_gic_set_ipi_handler(ipi_handler_t handler);
 
@@ -105,6 +108,11 @@ uint32_t bcm2712_gic_intid_count(void) { return gic_intids; }
 uint32_t bcm2712_gic_current_cpu(void) { return getCpuDatap()->cpu_number; }
 void bcm2712_gic_mask(uint32_t intid) { gic_bit_write(GICD_ICENABLER, intid); }
 void bcm2712_gic_unmask(uint32_t intid) { gic_bit_write(GICD_ISENABLER, intid); }
+bool
+bcm2712_gic_pending(uint32_t intid)
+{
+	return (gic_read32(gic_distributor_base, GICD_ISPENDR + (intid / 32) * 4) >> (intid % 32)) & 1;
+}
 
 void
 bcm2712_gic_set_pending(uint32_t intid, bool pending)
@@ -199,16 +207,17 @@ bcm2712_gic_handle_irq(__unused void *target, __unused void *refCon,
 }
 
 #if HYPERVISOR
+static bool guest_timer_is_on[BCM2712_GIC_MAX_CPUS];
+
 void
 ml_guest_timer_interrupt(bool on)
 {
-	static bool is_on[BCM2712_GIC_MAX_CPUS];
 	uint32_t cpu = bcm2712_gic_current_cpu();
 
-	if (is_on[cpu] != on) {                      /* the register is slow, and each core has its own */
+	if (guest_timer_is_on[cpu] != on) {                      /* the register is slow, and each core has its own */
 		gic_write32(gic_distributor_base, on ? GICD_ISENABLER : GICD_ICENABLER, 1U << BCM2712_GIC_GUEST_TIMER);
 		gic_sync();
-		is_on[cpu] = on;
+		guest_timer_is_on[cpu] = on;
 	}
 }
 #endif
@@ -276,6 +285,9 @@ bcm2712_gic_init_cpu(void)
 	}
 	gic_write32(gic_cpu_interface_base, GICC_CTLR, 0);
 	gic_write32(gic_distributor_base, GICD_ICENABLER, 0xffff0000U);
+#if HYPERVISOR
+	guest_timer_is_on[cpu] = false;              /* also when a core comes back after it was off */
+#endif
 	gic_write32(gic_distributor_base, GICD_ICPENDR, 0xffff0000U);
 	gic_write32(gic_distributor_base, GICD_ICACTIVER, 0xffffffffU);
 	/* Priorities of interrupts that whoever ran before never ended: one of them would keep all others of this core out for ever */
@@ -323,6 +335,23 @@ bcm2712_gic_send_ipi(uint32_t physical_cpu)
 }
 
 void
+bcm2712_gic_restart(void)
+{
+	os_atomic_store(&gic_validated, 0, release);
+	gic_write32(gic_distributor_base, GICD_CTLR, 0);
+	for (uint32_t intid = 32; intid < gic_intids; intid += 32) {
+		uint32_t offset = (intid / 32) * 4;
+		gic_write32(gic_distributor_base, GICD_ICENABLER + offset, 0xffffffffU);
+		gic_write32(gic_distributor_base, GICD_ICPENDR + offset, 0xffffffffU);
+		gic_write32(gic_distributor_base, GICD_ICACTIVER + offset, 0xffffffffU);
+	}
+	bcm2712_gic_init_cpu();
+	/* Bit 0 is EnableGrp1 in the non-secure view. */
+	gic_write32(gic_distributor_base, GICD_CTLR, 1U);
+	gic_sync();
+}
+
+void
 bcm2712_gic_init(vm_offset_t distributor_base, vm_offset_t cpu_interface_base)
 {
 	gic_distributor_base = distributor_base;
@@ -337,17 +366,7 @@ bcm2712_gic_init(vm_offset_t distributor_base, vm_offset_t cpu_interface_base)
 	if (gic_intids > BCM2712_GIC_MAX_INTIDS) {
 		gic_intids = BCM2712_GIC_MAX_INTIDS;
 	}
-	gic_write32(gic_distributor_base, GICD_CTLR, 0);
-	for (uint32_t intid = 32; intid < gic_intids; intid += 32) {
-		uint32_t offset = (intid / 32) * 4;
-		gic_write32(gic_distributor_base, GICD_ICENABLER + offset, 0xffffffffU);
-		gic_write32(gic_distributor_base, GICD_ICPENDR + offset, 0xffffffffU);
-		gic_write32(gic_distributor_base, GICD_ICACTIVER + offset, 0xffffffffU);
-	}
-	bcm2712_gic_init_cpu();
-	/* Bit 0 is EnableGrp1 in the non-secure view. */
-	gic_write32(gic_distributor_base, GICD_CTLR, 1U);
-	gic_sync();
+	bcm2712_gic_restart();
 }
 
 static int64_t
@@ -381,6 +400,149 @@ int64_t
 bcm2712_psci_system_off(void)
 {
 	return bcm2712_psci_call(PSCI_SYSTEM_OFF, 0, 0, 0);
+}
+
+/*
+ * Sleep. All of this is written before it and read after it, or used by the first core alone.
+ */
+static uint64_t sleep_alarm;                    /* in mach_continuous_time(), 0: none */
+static uint32_t sleep_ended_by;                 /* BCM2712_WOKEN_BY_..., or the interrupt */
+static const char *sleep_ended_by_name;
+static struct {
+	uint32_t (*check)(void *);
+	void *target;
+	const char *name;
+} sleep_checks[16];                             /* drivers that have to look by themselves whether the machine shall wake */
+static _Atomic uint32_t sleep_cores_called;     /* cores that shall come back, one bit for each */
+static SIMPLE_LOCK_DECLARE(sleep_checks_lock, 0);
+#define SLEEP_CHECK_NS  (30 * NSEC_PER_MSEC)    /* a quick press of a button lasts longer */
+
+void
+bcm2712_sleep_set_alarm(uint64_t when)
+{
+	sleep_alarm = when;
+}
+
+uint32_t
+bcm2712_sleep_ended_by(const char **name)
+{
+	*name = sleep_ended_by_name;
+	return sleep_ended_by;
+}
+
+bool
+bcm2712_sleep_check(uint32_t (*check)(void *), void *target, bool add, const char *name)
+{
+	const boolean_t interrupts = ml_set_interrupts_enabled(FALSE);
+	bool done = false;
+
+	/* For drivers on different cores. The first core reads them asleep and alone, without the lock. */
+	simple_lock(&sleep_checks_lock, LCK_GRP_NULL);
+	for (unsigned int i = 0; !done && i < ARRAY_COUNT(sleep_checks); i++) {
+		if (add && sleep_checks[i].check == NULL) {
+			sleep_checks[i].target = target;
+			sleep_checks[i].name = name;
+			sleep_checks[i].check = check;
+			done = true;
+		} else if (!add && sleep_checks[i].check == check && sleep_checks[i].target == target) {
+			sleep_checks[i].check = NULL;
+			done = true;
+		}
+	}
+	simple_unlock(&sleep_checks_lock);
+	ml_set_interrupts_enabled(interrupts);
+	return done;
+}
+
+void
+bcm2712_sleep_call_core(int cpu)
+{
+	os_atomic_or(&sleep_cores_called, 1U << cpu, release);
+	__asm__ volatile ("dsb ish\n\tsev" ::: "memory");
+}
+
+/*
+ * The last step of a sleep, on each core: ml_arm_sleep(). Nothing loses its power, and each core comes back as Apple's
+ * kernel does in a virtual machine (test_sleep_in_vm): straight to arm_init_cpu().
+ *
+ * The other cores wait and are not switched off: with some versions of the Pi's firmware a core that was off never comes back.
+ *
+ * Only the alarm and the drivers' checks wake the machine. A device's interrupt does not: many drivers leave theirs enabled, and
+ * the first packet on the wire would end every sleep. It stays pending, and the driver's own handler gets it after the sleep.
+ */
+void
+arm64_prepare_for_sleep(__unused boolean_t deep_sleep)
+{
+	cpu_data_t *cpu_data_ptr = getCpuDatap();
+	uint64_t check_every;
+
+	if (cpu_data_ptr != &BootCpuData) {
+		const uint32_t bit = 1U << cpu_data_ptr->cpu_number;
+
+		os_atomic_andnot(&gic_validated, 1U << bcm2712_gic_current_cpu(), release);
+		gic_write32(gic_cpu_interface_base, GICC_CTLR, 0);
+		gic_sync();
+		while ((os_atomic_load(&sleep_cores_called, acquire) & bit) == 0) {
+			__builtin_arm_wfe();
+		}
+		os_atomic_andnot(&sleep_cores_called, bit, relaxed);
+		arm_init_cpu(cpu_data_ptr, 0);
+	}
+
+	/* All but the timer. initCPU() gives this core its own ones back, below 32. */
+	static uint32_t enabled[(BCM2712_GIC_MAX_INTIDS + 31) / 32];
+	gic_write32(gic_distributor_base, GICD_ICENABLER, 0xffff0000U & ~(1U << BCM2712_GIC_TIMER));
+	for (uint32_t intid = 32; intid < gic_intids; intid += 32) {
+		const uint32_t offset = (intid / 32) * 4;
+		enabled[intid / 32] = gic_read32(gic_distributor_base, GICD_ISENABLER + offset);
+		gic_write32(gic_distributor_base, GICD_ICENABLER + offset, 0xffffffffU);
+	}
+	gic_sync();
+
+	nanoseconds_to_absolutetime(SLEEP_CHECK_NS, &check_every);
+	sleep_ended_by_name = NULL;
+	for (;;) {
+		const uint64_t now = mach_continuous_time();
+		uint64_t wait = INT32_MAX;              /* the timer's most; then once more */
+
+		if (sleep_alarm != 0) {
+			if (now >= sleep_alarm) {
+				sleep_ended_by = BCM2712_WOKEN_BY_ALARM;
+				break;
+			}
+			wait = MIN(wait, sleep_alarm - now);
+		}
+		uint32_t woken = 0;
+		for (unsigned int i = 0; woken == 0 && i < ARRAY_COUNT(sleep_checks); i++) {
+			if (sleep_checks[i].check != NULL) {
+				wait = MIN(wait, check_every);
+				woken = sleep_checks[i].check(sleep_checks[i].target);
+				sleep_ended_by_name = woken != 0 ? sleep_checks[i].name : NULL;
+			}
+		}
+		if (woken != 0) {
+			sleep_ended_by = woken;
+			break;
+		}
+		ml_set_decrementer((uint32_t)wait);
+		__asm__ volatile ("isb\n\tdsb sy\n\twfi\n\tisb" ::: "memory");
+		ml_set_decrementer(INT32_MAX);
+		gic_sync();
+
+		const uint32_t intid = gic_read32(gic_cpu_interface_base, GICC_HPPIR) & 0x3ffU;
+		if (intid < 16) {
+			/* Left over from another core before it stopped. This core gets a new one from initCPU(). */
+			gic_write32(gic_cpu_interface_base, GICC_EOIR, gic_read32(gic_cpu_interface_base, GICC_IAR));
+		} else if (intid < gic_intids && intid != BCM2712_GIC_TIMER) {
+			sleep_ended_by = intid;         /* cannot be; but it would keep this core from waiting */
+			break;
+		}
+	}
+	for (uint32_t intid = 32; intid < gic_intids; intid += 32) {
+		gic_write32(gic_distributor_base, GICD_ISENABLER + (intid / 32) * 4, enabled[intid / 32]);
+	}
+	gic_sync();
+	arm_init_cpu(cpu_data_ptr, 0);
 }
 
 void ml_enable_monitor(void) {}

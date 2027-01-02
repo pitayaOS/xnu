@@ -591,7 +591,14 @@ IOGetHibernationCryptKey(uint8_t * hibernationKey,
     uint32_t *swSeed
     )
 {
+#if PLATFORM_HIBERNATES_UNENCRYPTED
+	// No key store: the image is as readable as the memory was. Only for who asks for it, see IOHibernateSystemSleep().
+	*keySize = 0;
+	*swSeed = 0;
+	return kIOReturnSuccess;
+#else
 	return kIOReturnNotFound;
+#endif /* PLATFORM_HIBERNATES_UNENCRYPTED */
 }
 #endif /* defined(__arm64__) */
 
@@ -1041,9 +1048,15 @@ IOPolledFileFlush(IOPolledFileIOVars * vars)
 	if (kIOReturnSuccess != err) {
 		HIBLOGFROMPANIC("IOPolledFileFlush(0x%p) : IOStartPolledIO(0x%p, kIOPolledFlush, 0, 0, 0) returned 0x%x\n",
 		    vars, vars->pollers, err);
-		return err;
+	} else {
+		// What it says counts only when it is done
+		vars->pollers->io = true;
+		err = IOPolledFilePollersIODone(vars->pollers, true);
 	}
-	vars->pollers->io = true;
+	if (kIOReturnUnsupported == err) {
+		// Said at once or at the end: nothing has gone wrong, and the next write may go on
+		vars->pollers->ioStatus = kIOReturnSuccess;
+	}
 
 	return err;
 }

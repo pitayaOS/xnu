@@ -25,6 +25,7 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+/* Changed for the Raspberry Pi 5 by Alex Garcia, January 2027; see CREDITS.md. */
 /*
  * Copyright (c) 1999,2000 Jonathan Lemon <jlemon@FreeBSD.org>
  * All rights reserved.
@@ -356,6 +357,7 @@ struct kqworkloop {
 	os_ref_atomic_t     kqwl_retains;                 /* retain references */
 	thread_qos_t        kqwl_wakeup_qos;              /* QoS/override woke */
 	_Atomic uint8_t     kqwl_iotier_override;         /* iotier override */
+	bool                kqwl_owner_is_hint;           /* kqwl_owner came with NOTE_WL_HINT_OWNER */
 
 #if CONFIG_PREADOPT_TG
 	/* The point of the kqwl_preadopt_tg_needs_redrive bit is to be able to
